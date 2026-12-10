@@ -51,6 +51,7 @@ func newHTTPServer(handler http.Handler) *http.Server {
 		Addr:              ":4444",
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       20 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 }
