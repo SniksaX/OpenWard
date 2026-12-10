@@ -2,7 +2,7 @@
 
 # Next export → frontend/dist, then copy to ./dist for SERVE_DIR (default).
 frontend:
-	cd frontend && npm ci && npm run build
+	cd frontend && npm ci && NEXT_PUBLIC_API_URL= npm run build
 
 dist: frontend
 	rm -rf dist
