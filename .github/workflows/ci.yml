@@ -39,7 +39,7 @@ jobs:
       - run: npm ci
       - run: npm run build
         env:
-          NEXT_PUBLIC_API_URL: ""
+          NEXT_PUBLIC_API_URL: "http://127.0.0.1:4444"
       - name: Reject loopback address in export
         run: |
           test -f dist/index.html
