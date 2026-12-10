@@ -3,12 +3,28 @@ package controllers
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"openward/src/db"
 	"openward/src/services"
 	"openward/src/types"
 	"openward/src/utils"
 )
+
+// maxUnauthBodyBytes caps request bodies on routes that are reachable without a
+// JWT (POST /api/auth/claim and POST /api/login).
+const maxUnauthBodyBytes = 1 << 20 // 1 MiB
+
+// limitUnauthBody wraps r.Body with http.MaxBytesReader so an oversized request
+// body is rejected with 413 instead of being read without bound.
+func limitUnauthBody(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxUnauthBodyBytes)
+}
+
+func bodyTooLarge(err error) bool {
+	var maxErr *http.MaxBytesError
+	return errors.As(err, &maxErr)
+}
 
 type UsersController struct {
 	Repo      *db.UsersRepo
@@ -35,11 +51,16 @@ func (c *UsersController) CreateUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *UsersController) Login(w http.ResponseWriter, r *http.Request) {
+	limitUnauthBody(w, r)
 	var req types.GetUserCred
 	decode := json.NewDecoder(r.Body)
 	decode.DisallowUnknownFields()
 
 	if err := decode.Decode(&req); err != nil {
+		if bodyTooLarge(err) {
+			utils.WriteError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
 		utils.WriteError(w, http.StatusBadRequest, "Invalid JSON payload")
 		return
 	}
@@ -91,8 +112,13 @@ func (c *UsersController) Identify(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *UsersController) ClaimAccount(w http.ResponseWriter, r *http.Request) {
+	limitUnauthBody(w, r)
 	var req types.ClaimRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if bodyTooLarge(err) {
+			utils.WriteError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
 		utils.WriteError(w, http.StatusBadRequest, "invalid JSON payload")
 		return
 	}
