@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"text/template"
 	"unicode"
 
@@ -114,7 +115,15 @@ func sanitizePeerName(name string) string {
 	}, name)
 }
 
+// syncWgConfigMu serializes the whole read-render-write-rename cycle so
+// concurrent CreatePeer/RevokePeer requests cannot interleave temp files or
+// publish a stale peer list.
+var syncWgConfigMu sync.Mutex
+
 func SyncWgConfig(repo *db.PeersRepo) error {
+	syncWgConfigMu.Lock()
+	defer syncWgConfigMu.Unlock()
+
 	peers, err := repo.GetActivePeers()
 	if err != nil {
 		return fmt.Errorf("failed to fetch peers for config: %v", err)
@@ -159,17 +168,37 @@ func SyncWgConfig(repo *db.PeersRepo) error {
 		fmt.Println("[DEV MODE] Writing config to local file:", targetFile)
 	}
 
-	tmpFile := targetFile + ".tmp"
-
-	err = os.WriteFile(tmpFile, buf.Bytes(), 0600)
+	tmpFile, err := os.CreateTemp(filepath.Dir(targetFile), filepath.Base(targetFile)+".tmp-*")
 	if err != nil {
+		return fmt.Errorf("failed to create tmp config file: %v", err)
+	}
+	tmpName := tmpFile.Name()
+	defer func() {
+		if tmpName != "" {
+			_ = os.Remove(tmpName)
+		}
+	}()
+
+	if err := tmpFile.Chmod(0600); err != nil {
+		_ = tmpFile.Close()
+		return fmt.Errorf("failed to set tmp config permissions: %v", err)
+	}
+	if _, err := tmpFile.Write(buf.Bytes()); err != nil {
+		_ = tmpFile.Close()
 		return fmt.Errorf("failed to write tmp config file: %v", err)
 	}
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		return fmt.Errorf("failed to sync tmp config file: %v", err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		return fmt.Errorf("failed to close tmp config file: %v", err)
+	}
 
-	err = os.Rename(tmpFile, targetFile)
-	if err != nil {
+	if err := os.Rename(tmpName, targetFile); err != nil {
 		return fmt.Errorf("failed to replace config file: %v", err)
 	}
+	tmpName = "" // renamed into place; nothing left to clean up
 
 	return nil
 }
