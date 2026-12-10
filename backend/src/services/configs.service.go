@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"text/template"
+	"unicode"
 
 	"openward/src/db"
 	"openward/src/types"
@@ -100,6 +102,18 @@ AllowedIPs = {{.IPAddress}}/32
 {{end}}
 `
 
+// sanitizePeerName strips every unicode control rune (newline, carriage
+// return, tab, NUL, C1 controls, ...) so a stored peer name can never inject
+// lines into the generated wg0.conf.
+func sanitizePeerName(name string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, name)
+}
+
 func SyncWgConfig(repo *db.PeersRepo) error {
 	peers, err := repo.GetActivePeers()
 	if err != nil {
@@ -112,6 +126,7 @@ func SyncWgConfig(repo *db.PeersRepo) error {
 	}
 
 	for _, p := range peers {
+		p.Name = sanitizePeerName(p.Name)
 		switch p.NetworkRole {
 		case types.RoleAdmin:
 			data.Admins = append(data.Admins, p)
