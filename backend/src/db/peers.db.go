@@ -212,6 +212,9 @@ func (p *PeersRepo) GetActivePeers() ([]types.Peer, error) {
 		}
 		peers = append(peers, peer)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to iterate active peers: %w", err)
+	}
 	return peers, nil
 }
 
@@ -232,6 +235,9 @@ func (p *PeersRepo) GetPeersByUserID(userID int) ([]types.Peer, error) {
 			return nil, err
 		}
 		peers = append(peers, peer)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to iterate peers for user %d: %w", userID, err)
 	}
 	return peers, nil
 }
@@ -270,6 +276,9 @@ func (p *PeersRepo) GetAllPeers() ([]types.Peer, error) {
 			return nil, err
 		}
 		peers = append(peers, peer)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to iterate peers: %w", err)
 	}
 	return peers, nil
 }
