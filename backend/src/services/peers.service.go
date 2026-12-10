@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"regexp"
 	"time"
 
 	"openward/src/db"
@@ -101,12 +102,15 @@ PersistentKeepalive = 25`, privateKey.String(), allocatedIP, dnsString, serverPu
 	return newPeer.ClientConfig, nil
 }
 
+// peerNamePattern allows unicode letters, unicode numbers, space, dot,
+// underscore, apostrophe and hyphen, capped at 100 characters (runes).
+// Control characters are rejected so a peer name cannot inject lines into the
+// generated wg0.conf.
+var peerNamePattern = regexp.MustCompile(`^[\p{L}\p{N} ._'-]{1,100}$`)
+
 func validateCreatePeer(req types.CreatePeer) error {
-	if req.Name == "" {
-		return errors.New("name cannot be empty")
-	}
-	if len(req.Name) > 100 {
-		return errors.New("name must be at most 100 characters")
+	if !peerNamePattern.MatchString(req.Name) {
+		return errors.New("name must be 1-100 characters: unicode letters, digits, space, dot, underscore, apostrophe or hyphen")
 	}
 	if !types.ValidDeviceType(req.DeviceType) {
 		return errors.New("invalid device type")
