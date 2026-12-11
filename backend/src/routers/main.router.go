@@ -8,13 +8,16 @@ import (
 
 	"openward/src/controllers"
 	"openward/src/db"
+	"openward/src/metrics"
 	"openward/src/middlewares"
 	"openward/src/services"
+	"openward/src/stats"
 )
 
 type TypeRouter struct {
 	RouterMux *http.ServeMux
 	DB        *db.AppDB
+	Metrics   *metrics.Metrics
 }
 
 func CreateRouter(database *db.AppDB) *TypeRouter {
@@ -34,21 +37,30 @@ func (api *TypeRouter) RegisterRouter() {
 	peersController := &controllers.PeersController{Service: peerService, LiveStats: peerService.LivePeerStats}
 	streamTokens := middlewares.NewStreamTokenStore()
 
-	api.RouterMux.HandleFunc("GET /api/healthCheck", controllers.HealthCheck)
-	api.RouterMux.HandleFunc("GET /api/peers/{publicKey}/config", middlewares.RequireAdminIP(middlewares.RequireAuth(middlewares.RequireRole("admin", peersController.GetPeerConfig))))
-	api.RouterMux.HandleFunc("POST /api/createPeer", middlewares.RequireAdminIP(middlewares.RequireAuth(middlewares.RequireRole("admin", peersController.CreatePeer))))
-	api.RouterMux.HandleFunc("POST /api/streamToken", middlewares.RequireAdminIP(middlewares.RequireAuth(middlewares.IssueStreamToken(streamTokens))))
-	api.RouterMux.HandleFunc("GET /api/streamStats", middlewares.RequireAdminIP(middlewares.RequireStreamToken(streamTokens, peersController.StreamLiveStats)))
-	api.RouterMux.HandleFunc("DELETE /api/peers/{publicKey}", middlewares.RequireAdminIP(middlewares.RequireAuth(middlewares.RequireRole("admin", peersController.RevokePeer))))
-	api.RouterMux.HandleFunc("GET /api/peers", middlewares.RequireAdminIP(middlewares.RequireAuth(peersController.GetAllPeers)))
-	api.RouterMux.HandleFunc("GET /api/users/{id}/peers", middlewares.RequireAdminIP(middlewares.RequireAuth(peersController.GetUserPeers)))
-	api.RouterMux.HandleFunc("GET /api/users", middlewares.RequireAdminIP(middlewares.RequireAuth(middlewares.RequireRole("admin", usersController.GetAllUsers))))
-	// Public auth routes (no RequireAuth or RequireAdminIP)
-	api.RouterMux.HandleFunc("GET /api/auth/identify", usersController.Identify)
-	api.RouterMux.HandleFunc("POST /api/auth/claim", usersController.ClaimAccount)
+	if api.Metrics == nil {
+		api.Metrics = metrics.New(stats.Collector{Peers: api.DB.Peers, Live: peerService})
+	}
+	metricsHandler := api.Metrics.Handler()
+	instrument := api.Metrics.Wrap
 
-	api.RouterMux.HandleFunc("POST /api/createUser", middlewares.RequireAdminIP(middlewares.RequireAuth(middlewares.RequireRole("admin", usersController.CreateUser))))
-	api.RouterMux.HandleFunc("POST /api/login", middlewares.RequireAdminIP(usersController.Login))
+	api.RouterMux.HandleFunc("GET /metrics", middlewares.RequireAdminIP(metricsHandler.ServeHTTP))
+	api.RouterMux.HandleFunc("GET /api/healthCheck", instrument("/api/healthCheck", controllers.HealthCheck))
+	api.RouterMux.HandleFunc("GET /api/peers/{publicKey}/config", instrument("/api/peers/{publicKey}/config", middlewares.RequireAdminIP(middlewares.RequireAuth(middlewares.RequireRole("admin", peersController.GetPeerConfig)))))
+	api.RouterMux.HandleFunc("POST /api/createPeer", instrument("/api/createPeer", middlewares.RequireAdminIP(middlewares.RequireAuth(middlewares.RequireRole("admin", peersController.CreatePeer)))))
+	api.RouterMux.HandleFunc("POST /api/streamToken", instrument("/api/streamToken", middlewares.RequireAdminIP(middlewares.RequireAuth(middlewares.IssueStreamToken(streamTokens)))))
+	// streamStats is deliberately not instrumented: the SSE handler needs the
+	// original ResponseWriter for http.Flusher and the connection is long-lived.
+	api.RouterMux.HandleFunc("GET /api/streamStats", middlewares.RequireAdminIP(middlewares.RequireStreamToken(streamTokens, peersController.StreamLiveStats)))
+	api.RouterMux.HandleFunc("DELETE /api/peers/{publicKey}", instrument("/api/peers/{publicKey}", middlewares.RequireAdminIP(middlewares.RequireAuth(middlewares.RequireRole("admin", peersController.RevokePeer)))))
+	api.RouterMux.HandleFunc("GET /api/peers", instrument("/api/peers", middlewares.RequireAdminIP(middlewares.RequireAuth(peersController.GetAllPeers))))
+	api.RouterMux.HandleFunc("GET /api/users/{id}/peers", instrument("/api/users/{id}/peers", middlewares.RequireAdminIP(middlewares.RequireAuth(peersController.GetUserPeers))))
+	api.RouterMux.HandleFunc("GET /api/users", instrument("/api/users", middlewares.RequireAdminIP(middlewares.RequireAuth(middlewares.RequireRole("admin", usersController.GetAllUsers)))))
+	// Public auth routes (no RequireAuth or RequireAdminIP)
+	api.RouterMux.HandleFunc("GET /api/auth/identify", instrument("/api/auth/identify", usersController.Identify))
+	api.RouterMux.HandleFunc("POST /api/auth/claim", instrument("/api/auth/claim", usersController.ClaimAccount))
+
+	api.RouterMux.HandleFunc("POST /api/createUser", instrument("/api/createUser", middlewares.RequireAdminIP(middlewares.RequireAuth(middlewares.RequireRole("admin", usersController.CreateUser)))))
+	api.RouterMux.HandleFunc("POST /api/login", instrument("/api/login", middlewares.RequireAdminIP(usersController.Login)))
 
 	api.RouterMux.HandleFunc("/", api.serveFrontend)
 }
