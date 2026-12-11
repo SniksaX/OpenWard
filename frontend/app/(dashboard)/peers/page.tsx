@@ -4,7 +4,7 @@ import { useEffect, useState, useRef, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { motion } from 'framer-motion'
 import Link from 'next/link'
-import { ArrowLeft, Shield, Lock } from 'lucide-react'
+import { ArrowLeft, Shield } from 'lucide-react'
 import { CyberBadge, StatusDot } from '@/components/cyber'
 import { TrafficChart, PeerConfig, NodeOperations } from '@/components/peer'
 import { api, mapPeer } from '@/lib/api'
@@ -18,6 +18,7 @@ function PeerDetailContent() {
   const router = useRouter()
 
   const [peer, setPeer] = useState<MappedPeer | null>(null)
+  const [revoked, setRevoked] = useState(false)
   const [error, setError] = useState(false)
   const [graphData, setGraphData] = useState<TrafficPoint[]>([])
   const prevStats = useRef({ rx: -1, tx: -1, time: Date.now() })
@@ -28,11 +29,12 @@ function PeerDetailContent() {
     api.getPeers()
       .then(data => {
         const rawPeers = data.peers || []
-        const mapped = rawPeers.map(mapPeer).filter((p): p is MappedPeer => p != null)
-        const found = mapped.find(p => String(p.id) === String(id) || String(p.pubKey) === String(id))
+        const rawPeer = rawPeers.find(p => String(p.id) === String(id) || String(p.public_key) === String(id))
+        const found = mapPeer(rawPeer)
 
         if (found) {
           setPeer(found)
+          setRevoked(rawPeer?.status === 'revoked')
         } else {
           console.error("No peer found matching ID:", id)
           setError(true)
@@ -113,7 +115,6 @@ function PeerDetailContent() {
   const configItems = [
     { label: 'Public Key', value: peer.pubKey },
     { label: 'Endpoint', value: peer.endpoint || 'N/A' },
-    { label: 'Allowed IPs', value: peer.role === 'admin' ? '0.0.0.0/0' : '10.200.200.0/24' },
     { label: 'Latest Handshake', value: peer.lastSeen },
   ]
 
@@ -161,9 +162,6 @@ function PeerDetailContent() {
             </div>
             <div className="flex items-center gap-3 mt-1">
               <StatusDot status={peer.status} />
-              <span className="text-xs uppercase tracking-widest text-muted-foreground flex items-center gap-2">
-                <Lock className="w-3 h-3" /> STATE: ENCRYPTED_TUNNEL_ACTIVE
-              </span>
             </div>
           </div>
         </div>
@@ -182,6 +180,7 @@ function PeerDetailContent() {
           <NodeOperations
             onExportConfig={handleExportConfig}
             onRevoke={handleRevoke}
+            canRevoke={!revoked}
           />
         </div>
       </div>
