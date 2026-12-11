@@ -36,7 +36,7 @@
 
 ## Overview
 
-Standard VPNs often provide "flat" networks — once a user connects, they can ping
+Standard VPNs often provide "flat" networks  once a user connects, they can ping
 and access any other device on the network. **OpenWard fixes this.**
 
 Instead of a flat topology, OpenWard assigns every provisioned identity (peer) to
@@ -46,12 +46,12 @@ communicate with authorized endpoints.
 
 OpenWard is three parts:
 
-1. **The WireGuard Gateway** — a Linux server running WireGuard and `iptables`
+1. **The WireGuard Gateway**  a Linux server running WireGuard and `iptables`
    that routes and firewalls the traffic.
-2. **The Backend** — a Go API (`database/sql` + SQLite, `net/http`) that runs
+2. **The Backend**  a Go API (`database/sql` + SQLite, `net/http`) that runs
    **on the gateway**, owns `/etc/wireguard/wg0.conf` and regenerates it from the
    database whenever peers change. No SSH orchestration, no agents.
-3. **The Frontend** — a Next.js dashboard exported as static files and served by
+3. **The Frontend**  a Next.js dashboard exported as static files and served by
    the Go binary from `SERVE_DIR`. One origin, no separate web server.
 
 ## Access zones
@@ -93,10 +93,10 @@ setup guide covers `make dist` and the Go build as well.
 
 ## Documentation
 
-- [Setup](docs/setup.md) — gateway prerequisites, keys, environment and first admin peer.
-- [Operations](docs/operations.md) — how `wg0.conf` is generated, key coherence, upgrades and troubleshooting.
-- [Backend API](backend/README.md) — API-level detail for the Go service.
+- [Setup](docs/setup.md)  gateway prerequisites, keys, environment and first admin peer.
+- [Operations](docs/operations.md)  how `wg0.conf` is generated, key coherence, upgrades and troubleshooting.
+- [Backend API](backend/README.md)  API-level detail for the Go service.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT  see [LICENSE](LICENSE).
