@@ -2,6 +2,17 @@
 
 All notable changes to OpenWard are documented in this file.
 
+## 0.4.2 - 2026-12-11
+
+### Added
+
+- `-version` flag, with release builds stamping the tag into the binary via `-ldflags`.
+- Prebuilt Linux amd64/arm64 release archives with `SHA256SUMS`, published from a tagged release workflow.
+
+### Changed
+
+- MIT license and restructured documentation (`README.md`, `docs/setup.md`, `docs/operations.md`).
+
 ## 0.4.1 - 2026-12-11
 
 ### Fixed
@@ -28,6 +39,6 @@ All notable changes to OpenWard are documented in this file.
 - Make `SyncWgConfig` writes serialized and durable: one package mutex, a unique `0600` temp file in the target directory, `fsync` before rename, and temp cleanup on error.
 - Build the frontend with `NEXT_PUBLIC_API_URL=` so a local `.env.local` cannot leak a dev API URL into the static export.
 
-## v0.3.0
+## 0.3.0
 
 - First tagged release.
