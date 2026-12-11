@@ -91,7 +91,7 @@ jobs:
           cp openward "$staging/openward"
           cp -a dist "$staging/dist"
           cp .env.example LICENSE README.md CHANGELOG.md "$staging/"
-          tar -C "$staging" -czf "${package}.tar.gz" \
+          tar --owner=0 --group=0 --numeric-owner -C "$staging" -czf "${package}.tar.gz" \
             openward dist .env.example LICENSE README.md CHANGELOG.md
           sha256sum "${package}.tar.gz" > "${package}.tar.gz.sha256"
       - uses: actions/upload-artifact@v7
