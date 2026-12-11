@@ -2,6 +2,14 @@
 
 All notable changes to OpenWard are documented in this file.
 
+## 0.5.0 - 2026-12-11
+
+### Added
+
+- Read-only `stats` package that merges the active peers table with live WireGuard counters, without private keys, preshared keys, or client configs.
+- Prometheus `GET /metrics` endpoint on a private registry: active peers per zone, per-peer handshake age, receive and transmit counters, WireGuard scrape success, and an `/api` request duration histogram labelled by ServeMux route.
+- `/metrics` is restricted to admin-zone source IPs (`10.200.200.2` to `10.200.200.15`).
+
 ## 0.4.2 - 2026-12-11
 
 ### Added
