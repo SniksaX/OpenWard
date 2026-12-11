@@ -15,11 +15,11 @@
 
 **[Latest release](https://github.com/SniksaX/OpenWard/releases/latest)** · [Changelog](CHANGELOG.md)
 
-## What's new in v0.4.2
+## What's new in v0.5.0
 
-- `-version` flag, with release builds stamping the tag into the binary.
-- Prebuilt Linux amd64/arm64 release archives with `SHA256SUMS`.
-- MIT license and restructured documentation.
+- Prometheus `GET /metrics` endpoint with active peer, handshake age, and traffic metrics.
+- Admin-zone source IP restriction plus a WireGuard scrape health gauge.
+- Read-only `stats` package that will also back the upcoming MCP server.
 
 <p align="center">
   <img src="docs/assets/screenshots/dashboard.png" alt="Dashboard" width="100%">
