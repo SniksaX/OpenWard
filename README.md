@@ -15,11 +15,11 @@
 
 **[Latest release](https://github.com/SniksaX/OpenWard/releases/latest)** · [Changelog](CHANGELOG.md)
 
-## What's new in v0.5.0
+## What's new in v0.6.0
 
-- Prometheus `GET /metrics` endpoint with active peer, handshake age, and traffic metrics.
-- Admin-zone source IP restriction plus a WireGuard scrape health gauge.
-- Read-only `stats` package that will also back the upcoming MCP server.
+- Read-only MCP server with seven no-argument tools for gateway status, peers, memory, processes, disk, uptime, and firewall rules.
+- Admin-zone source IP plus bearer token authentication, disabled unless `MCP_TOKEN` is set.
+- Konsolai setup instructions in the operations guide.
 
 <p align="center">
   <img src="docs/assets/screenshots/dashboard.png" alt="Dashboard" width="100%">
