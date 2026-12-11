@@ -168,6 +168,74 @@ scrape_configs:
 `/api/streamStats` is not instrumented because it is a long-lived SSE stream that
 needs the original `http.Flusher`.
 
+## MCP server
+
+OpenWard can expose a read-only MCP server over streamable HTTP so an MCP client
+such as Konsolai can inspect the gateway. It is disabled unless `MCP_TOKEN` is
+set.
+
+### Enable
+
+```bash
+openssl rand -hex 32          # use the output as MCP_TOKEN
+```
+
+Set `MCP_TOKEN` to that value and optionally set `MCP_ADDR` (default
+`10.200.200.1:4445`). The token must be at least 32 characters, otherwise the
+server stays disabled and one error is logged. `MCP_ADDR` must be an IP address
+in `127.0.0.0/8` or `10.200.200.0/24`; wildcard addresses are rejected. An
+invalid MCP configuration or a failed bind is logged and never stops the
+dashboard API on `:4444`.
+
+Open the port only to the admin zone:
+
+```bash
+sudo ufw allow from 10.200.200.0/28 to 10.200.200.1 port 4445 proto tcp
+```
+
+Every request must come from an admin peer source address (`10.200.200.2` to
+`10.200.200.15`) and must send `Authorization: Bearer <MCP_TOKEN>`. The source
+address is read from `RemoteAddr` only, the token is compared in constant time,
+`X-Forwarded-For` is ignored, and there is no dev bypass. The token is never
+logged and never included in errors.
+
+### Tools
+
+All tools are read-only and take no arguments. They never return private keys,
+preshared keys, or client configs.
+
+| Tool | Contents |
+| :--- | :--- |
+| `wg_status` | Interface up, listen port, public key, kernel peer count, and drift between the database and the kernel. |
+| `list_peers` | Active peers with name, IP, zone, handshake age, receive bytes, and transmit bytes. |
+| `memory` | `/proc/meminfo`. |
+| `top_processes` | Ten largest processes by RSS, name and pid only. |
+| `disk_usage` | `statfs` of `/`. |
+| `uptime_load` | `/proc/uptime` and `/proc/loadavg`. |
+| `firewall_rules` | `iptables -S FORWARD` and `iptables -t nat -S POSTROUTING`. |
+
+`firewall_rules` runs only those two fixed commands without a shell, with a
+5-second timeout and capped output. No other command execution is exposed and no
+tool reads a file by a caller supplied path.
+
+### Konsolai
+
+Konsolai is an MCP client. Register OpenWard as a private HTTP server, pass the
+token from an environment variable, and mark the server read-only:
+
+```bash
+konsolai /set mcp add http openward http://10.200.200.1:4445/mcp
+konsolai /set mcp header openward Authorization "Bearer ${OPENWARD_MCP_TOKEN}"
+konsolai /set mcp trust openward read_only
+konsolai /mcp test openward
+```
+
+Export `OPENWARD_MCP_TOKEN` in the environment where Konsolai runs. These
+commands come from the Konsolai repository on its default branch `prod`: the "A
+remote HTTP server with a token" example and the `/set mcp` command list in
+`docs/mcp.md`, plus the "MCP servers" section of `README.md`. Konsolai allows
+plain `http` for a private host.
+
 ## Troubleshooting
 
 | Symptom | Cause |
