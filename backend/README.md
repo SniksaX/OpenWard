@@ -110,6 +110,10 @@ and run the Go binary with default `SERVE_DIR=./dist`.
 
 ## Upgrading
 
+> **Warning:** this wipes all users and peers — back up `database.db` first. It
+> only applies to databases created before the `peers.user_id` foreign key was
+> added; current releases do not need it.
+
 Databases created before the `peers.user_id` foreign key was added are **not**
 migrated by `CREATE TABLE IF NOT EXISTS`. Recreate the file:
 
