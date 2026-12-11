@@ -1,11 +1,12 @@
 'use client'
 
-import { StatusDot } from '@/components/cyber'
-import { Database, Clock } from 'lucide-react'
+import { Clock, Database, LogOut } from 'lucide-react'
 import Image from 'next/image'
+import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 
 export function DashboardHeader() {
+  const router = useRouter()
   const [time, setTime] = useState<string>('')
 
   useEffect(() => {
@@ -16,6 +17,11 @@ export function DashboardHeader() {
     const interval = setInterval(updateTime, 1000)
     return () => clearInterval(interval)
   }, [])
+
+  const handleLogout = () => {
+    localStorage.removeItem('token')
+    router.replace('/')
+  }
 
   return (
     <header className="h-14 border-b border-border bg-black/40 backdrop-blur-md flex items-center justify-between px-6">
@@ -30,21 +36,12 @@ export function DashboardHeader() {
           priority
         />
         <span className="text-sm font-mono uppercase tracking-wider text-foreground">
-          OPENWARD <span className="text-primary">V1.0</span>
+          OPENWARD
         </span>
       </div>
 
-      {/* Right - Status Indicators */}
+      {/* Right - Clock and logout */}
       <div className="flex items-center gap-6">
-        {/* Server Status */}
-        <div className="flex items-center gap-2">
-          <span className="text-xs uppercase tracking-widest text-muted-foreground">
-            SERVER_STATUS
-          </span>
-          <StatusDot status="online" pulse />
-        </div>
-
-        {/* Database */}
         <div className="flex items-center gap-2">
           <Database className="w-3.5 h-3.5 text-muted-foreground" />
           <span className="text-xs uppercase tracking-widest text-muted-foreground">
@@ -52,11 +49,19 @@ export function DashboardHeader() {
           </span>
         </div>
 
-        {/* UTC Timer */}
         <div className="flex items-center gap-2">
           <Clock className="w-3.5 h-3.5 text-accent" />
           <span className="text-xs font-mono text-accent">{time}</span>
         </div>
+
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="flex items-center gap-2 text-xs uppercase tracking-widest text-muted-foreground hover:text-foreground transition-colors"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          LOGOUT
+        </button>
       </div>
     </header>
   )
