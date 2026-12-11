@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"openward/src/db"
+	"openward/src/mcpserver"
 	"openward/src/middlewares"
 	"openward/src/routers"
 	"openward/src/utils"
@@ -48,12 +49,41 @@ func main() {
 
 	router := routers.CreateRouter(myDB)
 	router.RegisterRouter()
+	startMCP(myDB)
 
 	srv := newHTTPServer(middlewares.CORS(router.RouterMux))
 	fmt.Println("server starting on port", srv.Addr)
 	if err := srv.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// startMCP starts the optional read-only MCP server. Any configuration or bind
+// failure is logged and never stops the dashboard API on :4444.
+func startMCP(app *db.AppDB) {
+	cfg, err := mcpserver.ConfigFromEnv(os.Getenv)
+	if err != nil {
+		log.Printf("MCP server disabled: %v", err)
+		return
+	}
+	if !cfg.Enabled {
+		return
+	}
+	mcpServer, err := mcpserver.New(cfg, mcpserver.NewDeps(app), version)
+	if err != nil {
+		log.Printf("MCP server disabled: %v", err)
+		return
+	}
+	listener, err := mcpServer.Listen()
+	if err != nil {
+		log.Printf("MCP server disabled: %v", err)
+		return
+	}
+	go func() {
+		if err := mcpServer.Serve(listener); err != nil {
+			log.Printf("MCP server stopped: %v", err)
+		}
+	}()
 }
 
 // showVersion reports whether -version was requested. It runs before any
