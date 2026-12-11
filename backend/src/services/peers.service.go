@@ -204,7 +204,31 @@ func (s *PeerService) GetLiveStats(client *wgctrl.Client) ([]types.LivePeerStats
 	return liveStats, nil
 }
 
+// LivePeerStats returns the current kernel peer stats through a fresh wgctrl
+// client. In dev mode it returns the mock stats. It is read-only: it never
+// writes to the database.
+func (s *PeerService) LivePeerStats() ([]types.LivePeerStats, error) {
+	var client *wgctrl.Client
+	if os.Getenv("APP_ENV") != "dev" {
+		c, err := wgctrl.New()
+		if err != nil {
+			return nil, fmt.Errorf("failed to open wgctrl: %v", err)
+		}
+		defer c.Close()
+		client = c
+	}
+	return s.GetLiveStats(client)
+}
+
 func (s *PeerService) RevokePeer(publicKey string) error {
+	status, err := s.Repo.GetPeerStatus(publicKey)
+	if err != nil {
+		return fmt.Errorf("failed to look up peer: %v", err)
+	}
+	if status == "revoked" {
+		return errors.New("peer is already revoked")
+	}
+
 	if os.Getenv("APP_ENV") == "dev" {
 		fmt.Printf("[DEV MODE] Skipping kernel removal for peer: %s\n", publicKey)
 	} else {
@@ -214,7 +238,7 @@ func (s *PeerService) RevokePeer(publicKey string) error {
 		}
 	}
 
-	err := s.Repo.RevokePeer(publicKey)
+	err = s.Repo.RevokePeer(publicKey)
 	if err != nil {
 		return fmt.Errorf("failed to revoke peer in database: %v", err)
 	}
