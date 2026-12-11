@@ -13,6 +13,10 @@ All notable changes to OpenWard are documented in this file.
 
 - MIT license and restructured documentation (`README.md`, `docs/setup.md`, `docs/operations.md`).
 
+### Fixed
+
+- Show the device type under the zone badge in the dashboard peers table.
+
 ## 0.4.1 - 2026-12-11
 
 ### Fixed
