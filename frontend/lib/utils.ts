@@ -32,5 +32,5 @@ export function formatLastSeen(handshakeUnix: number): string {
 
 /** Revoked peers keep an internal "10.0.0.1-rev-N" IP in the database. */
 export function stripRevokedSuffix(ip: string): string {
-  return ip.replace(/-rev-\d+$/, '')
+  return ip.replace(/(?:-rev-\d+)+$/, '')
 }
