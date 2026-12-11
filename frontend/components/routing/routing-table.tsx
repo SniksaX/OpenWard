@@ -37,7 +37,7 @@ function PeerTableRow({ peer }: PeerTableRowProps) {
         </code>
       </div>
 
-      <div className="w-40 flex items-center gap-2">
+      <div className="w-40 flex flex-col items-start gap-1">
         <CyberBadge
           variant={
             peer.role === 'admin' ? 'info' : peer.role === 'employee' ? 'success' : 'default'
