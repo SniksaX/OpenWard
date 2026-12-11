@@ -1,6 +1,7 @@
 'use client'
 
-import { StatusDot, CyberBadge, CyberProgress } from '@/components/cyber'
+import { StatusDot, CyberBadge } from '@/components/cyber'
+import { formatBytes } from '@/lib/utils'
 import { ChevronRight } from 'lucide-react'
 import Link from 'next/link'
 import type { MappedPeer } from '@/lib/types'
@@ -50,11 +51,11 @@ function PeerTableRow({ peer }: PeerTableRowProps) {
       <div className="w-40 space-y-1">
         <div className="flex items-center gap-2">
           <span className="text-[10px] text-accent w-6">RX</span>
-          <CyberProgress value={peer.rxTraffic} max={100} color="accent" className="flex-1" />
+          <span className="text-xs text-foreground font-mono">{formatBytes(peer.rxTraffic)}</span>
         </div>
         <div className="flex items-center gap-2">
           <span className="text-[10px] text-warning w-6">TX</span>
-          <CyberProgress value={peer.txTraffic} max={100} color="warning" className="flex-1" />
+          <span className="text-xs text-foreground font-mono">{formatBytes(peer.txTraffic)}</span>
         </div>
       </div>
 
