@@ -17,6 +17,38 @@ import (
 
 type PeersController struct {
 	Service *services.PeerService
+	// LiveStats is injected so peer lists can merge kernel handshake/transfer
+	// counters read-only. When it is nil or errors, the database values are used.
+	LiveStats func() ([]types.LivePeerStats, error)
+}
+
+// mergeLiveStats overlays live kernel counters onto database peers without
+// writing anything back. Peers missing from the live stats keep their DB values.
+func (c *PeersController) mergeLiveStats(peers []types.Peer) []types.Peer {
+	if c.LiveStats == nil {
+		return peers
+	}
+	stats, err := c.LiveStats()
+	if err != nil {
+		return peers
+	}
+	byKey := make(map[string]types.LivePeerStats, len(stats))
+	for _, stat := range stats {
+		byKey[stat.PublicKey] = stat
+	}
+	for i := range peers {
+		stat, ok := byKey[peers[i].PublicKey]
+		if !ok {
+			continue
+		}
+		peers[i].LastHandshake = stat.LastHandshake
+		peers[i].TransferRX = stat.TransferRX
+		peers[i].TransferTX = stat.TransferTX
+		if stat.Endpoint != "" {
+			peers[i].LastEndpoint = stat.Endpoint
+		}
+	}
+	return peers
 }
 
 func (c *PeersController) CreatePeer(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +160,7 @@ func (c *PeersController) GetAllPeers(w http.ResponseWriter, r *http.Request) {
 		utils.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	utils.WriteJson(w, http.StatusOK, map[string]any{"peers": peers})
+	utils.WriteJson(w, http.StatusOK, map[string]any{"peers": c.mergeLiveStats(peers)})
 }
 
 func (c *PeersController) GetUserPeers(w http.ResponseWriter, r *http.Request) {
@@ -145,7 +177,7 @@ func (c *PeersController) GetUserPeers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	utils.WriteJson(w, http.StatusOK, map[string]any{"peers": peers})
+	utils.WriteJson(w, http.StatusOK, map[string]any{"peers": c.mergeLiveStats(peers)})
 }
 
 func (c *PeersController) GetPeerConfig(w http.ResponseWriter, r *http.Request) {
