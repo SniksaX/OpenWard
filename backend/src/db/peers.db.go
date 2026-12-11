@@ -254,9 +254,19 @@ func (p *PeersRepo) RevokePeer(publicKey string) error {
 
 	releasedIP := fmt.Sprintf("%s-rev-%d", ip, id)
 
-	queryUpdate := `UPDATE peers SET status = 'revoked', ip_address = ?, revoked_at = CURRENT_TIMESTAMP, client_config = NULL WHERE id = ?`
-	_, err = p.db.Exec(queryUpdate, releasedIP, id)
-	return err
+	queryUpdate := `UPDATE peers SET status = 'revoked', ip_address = ?, revoked_at = CURRENT_TIMESTAMP, client_config = NULL WHERE id = ? AND status != 'revoked'`
+	res, err := p.db.Exec(queryUpdate, releasedIP, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errors.New("peer is already revoked")
+	}
+	return nil
 }
 
 func (p *PeersRepo) GetAllPeers() ([]types.Peer, error) {
@@ -326,6 +336,14 @@ func (p *PeersRepo) GetPeerConfig(publicKey string) (string, error) {
 	}
 
 	return config.String, nil
+}
+
+func (p *PeersRepo) GetPeerStatus(publicKey string) (string, error) {
+	var status string
+	if err := p.db.QueryRow(`SELECT status FROM peers WHERE public_key = ? LIMIT 1`, publicKey).Scan(&status); err != nil {
+		return "", err
+	}
+	return status, nil
 }
 
 func (p *PeersRepo) AddPeerEvent(publicKey, action, details string) error {
