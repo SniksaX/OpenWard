@@ -9,6 +9,7 @@ import { CyberBadge, StatusDot } from '@/components/cyber'
 import { TrafficChart, PeerConfig, NodeOperations } from '@/components/peer'
 import { api, mapPeer } from '@/lib/api'
 import { useLiveStats } from '@/hooks/use-live-stats'
+import { formatLastSeen } from '@/lib/utils'
 import type { MappedPeer, TrafficPoint } from '@/lib/types'
 
 function PeerDetailContent() {
@@ -54,7 +55,9 @@ function PeerDetailContent() {
           rxTraffic: update.transfer_rx,
           txTraffic: update.transfer_tx,
           status: update.is_online ? 'online' : 'idle',
-          endpoint: update.endpoint
+          endpoint: update.endpoint,
+          handshake: update.last_handshake,
+          lastSeen: formatLastSeen(update.last_handshake),
         }
       }
       return prev
@@ -176,11 +179,9 @@ function PeerDetailContent() {
         </div>
         <div className="flex flex-col gap-4">
           <PeerConfig config={configItems} />
-          <NodeOperations 
-            onExportConfig={handleExportConfig} 
-            onRenderQR={() => alert('QR Not implemented yet')} 
-            onDisconnect={() => alert('Force Disconnect clicked')} 
-            onRevoke={handleRevoke} 
+          <NodeOperations
+            onExportConfig={handleExportConfig}
+            onRevoke={handleRevoke}
           />
         </div>
       </div>
