@@ -80,15 +80,16 @@ cd /tmp
 curl -fsSLO https://github.com/SniksaX/OpenWard/releases/latest/download/openward-linux-amd64.tar.gz
 curl -fsSLO https://github.com/SniksaX/OpenWard/releases/latest/download/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
-tar -xzf openward-linux-amd64.tar.gz
-sudo install -m 0755 openward /usr/local/bin/openward
+sudo install -d /opt/openward
+sudo tar -xzf openward-linux-amd64.tar.gz -C /opt/openward
 ```
 
-The archive contains the `openward` binary, the built `dist/` dashboard,
-`.env.example`, `LICENSE`, `README.md` and `CHANGELOG.md`. Continue with the
-[setup guide](docs/setup.md) to configure WireGuard, the environment and the
-first admin peer. If you prefer building from source, the setup guide covers
-`make dist` and the Go build as well.
+The archive extracts into `/opt/openward` (binary at `/opt/openward/openward`,
+built dashboard in `/opt/openward/dist`) together with `.env.example`, `LICENSE`,
+`README.md` and `CHANGELOG.md`. It never overwrites the database or `wg0.conf`.
+Continue with the [setup guide](docs/setup.md) to configure WireGuard, the
+environment and the first admin peer. If you prefer building from source, the
+setup guide covers `make dist` and the Go build as well.
 
 ## Documentation
 
