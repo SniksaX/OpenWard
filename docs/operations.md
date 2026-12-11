@@ -65,6 +65,9 @@ database and `wg0.conf` are never part of the archive.
 > peer: `wg0.conf` is regenerated from it, and an empty database means zero
 > peers, which drops the tunnel on the next reload.
 
+The commands below require the `sqlite3` CLI on the gateway
+(`sudo apt-get install -y sqlite3`).
+
 ### 1. Back up
 
 Record the live peer count, stop the service, and take a consistent snapshot.
@@ -72,6 +75,7 @@ Use the SQLite backup command rather than copying the file while it is open, and
 keep the backup private:
 
 ```bash
+(
 set -euo pipefail
 umask 077
 backup="/var/backups/openward/$(date +%Y%m%d-%H%M%S)"
@@ -82,6 +86,7 @@ sudo install -m 0755 /opt/openward/openward "$backup/openward"
 sudo cp -a /opt/openward/dist "$backup/dist"
 sudo cp -a /etc/wireguard/wg0.conf "$backup/wg0.conf"
 sudo sqlite3 /opt/openward/database.db ".backup '$backup/database.db'"
+)
 ```
 
 ### 2. Install the new release
@@ -113,6 +118,7 @@ recorded before the upgrade. If either check fails, roll back.
 ### 4. Roll back
 
 ```bash
+(
 set -euo pipefail
 backup="/var/backups/openward/<timestamp>"
 sudo systemctl stop openward
@@ -121,6 +127,7 @@ sudo cp -a "$backup/dist/." /opt/openward/dist/
 sudo cp -a "$backup/wg0.conf" /etc/wireguard/wg0.conf
 sudo sqlite3 /opt/openward/database.db ".restore '$backup/database.db'"
 sudo systemctl start openward
+)
 ```
 
 `.restore` writes the backed-up database back in place; do not delete or recreate
