@@ -137,6 +137,37 @@ Databases created before the `peers.user_id` foreign key was added are not
 migrated automatically. That is a one-time schema change for very old installs
 (see [`backend/README.md`](../backend/README.md)), not part of a normal upgrade.
 
+## Metrics
+
+`GET /metrics` serves Prometheus metrics from a private registry. The route is
+wrapped in `RequireAdminIP`, so it only answers requests whose source address is
+`10.200.200.2` to `10.200.200.15`. A scraper running on the gateway itself is
+refused: requests to `127.0.0.1:4444` or `10.200.200.1:4444` do not come from an
+admin peer. Run the scraper on an admin peer, or scrape the gateway from a host
+that is itself an admin peer.
+
+| Metric | Type | Labels | Meaning |
+| :--- | :--- | :--- | :--- |
+| `openward_peers_active` | gauge | `zone` | Active peers per zone. Every zone is present, including zeros. |
+| `openward_peer_last_handshake_age_seconds` | gauge | `peer`, `ip`, `zone` | Seconds since the last handshake. No series for peers that never handshaked. |
+| `openward_peer_receive_bytes_total` | counter | `peer`, `ip`, `zone` | Bytes received from the peer since the interface started. |
+| `openward_peer_transmit_bytes_total` | counter | `peer`, `ip`, `zone` | Bytes transmitted to the peer since the interface started. |
+| `openward_wireguard_scrape_success` | gauge | none | `1` when the live WireGuard stats were read, `0` when they failed. `openward_peers_active` is still served from the database. |
+| `openward_http_request_duration_seconds` | histogram | `route`, `method`, `code` | Duration of `/api` requests. `route` is the ServeMux pattern, never the raw path. |
+
+Scrape from an admin peer:
+
+```yaml
+scrape_configs:
+  - job_name: openward
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["10.200.200.1:4444"]
+```
+
+`/api/streamStats` is not instrumented because it is a long-lived SSE stream that
+needs the original `http.Flusher`.
+
 ## Troubleshooting
 
 | Symptom | Cause |
