@@ -11,6 +11,7 @@ import type {
   StreamTokenResponse,
   User,
 } from '@/lib/types'
+import { formatLastSeen, stripRevokedSuffix } from '@/lib/utils'
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
 
@@ -37,6 +38,14 @@ export function isApiError(err: unknown): err is ApiError {
   return err instanceof ApiError
 }
 
+function handleUnauthorized() {
+  if (typeof window === 'undefined') return
+  localStorage.removeItem('token')
+  if (window.location.pathname !== '/') {
+    window.location.href = '/'
+  }
+}
+
 async function fetchWrapper<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null
   const headers = new Headers(options.headers || {})
@@ -52,6 +61,9 @@ async function fetchWrapper<T>(endpoint: string, options: RequestInit = {}): Pro
   const response = await fetch(`${API_URL}${endpoint}`, { ...options, headers })
 
   if (!response.ok) {
+    if (response.status === 401) {
+      handleUnauthorized()
+    }
     const errorBody = await response.text()
     throw new ApiError(response.status, errorBody || response.statusText)
   }
@@ -97,14 +109,14 @@ export const mapPeer = (p: Peer | null | undefined): MappedPeer | null => {
     id: String(p.id ?? p.public_key),
     operatorId: p.user_id == null ? null : String(p.user_id),
     identifier: p.name || 'Unknown',
-    ip: p.ip_address || '0.0.0.0',
+    ip: stripRevokedSuffix(p.ip_address || '0.0.0.0'),
     pubKey: p.public_key || '',
     role: p.network_role || 'guest',
     device: p.device_type || 'server',
     rxTraffic: p.transfer_rx || 0,
     txTraffic: p.transfer_tx || 0,
     status: p.status === 'active' ? 'idle' : 'offline',
-    lastSeen: p.last_handshake === 0 ? 'NEVER' : 'ACTIVE',
+    lastSeen: formatLastSeen(p.last_handshake || 0),
     endpoint: p.last_endpoint || 'AWAITING_CONNECTION',
     handshake: p.last_handshake || 0,
   }
