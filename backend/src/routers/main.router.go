@@ -31,7 +31,7 @@ func (api *TypeRouter) RegisterRouter() {
 		PeersRepo: api.DB.Peers,
 		DB:        api.DB.SQL,
 	}
-	peersController := &controllers.PeersController{Service: peerService}
+	peersController := &controllers.PeersController{Service: peerService, LiveStats: peerService.LivePeerStats}
 	streamTokens := middlewares.NewStreamTokenStore()
 
 	api.RouterMux.HandleFunc("GET /api/healthCheck", controllers.HealthCheck)
