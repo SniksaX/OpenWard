@@ -22,6 +22,8 @@ const navItems = [
 
 export function DashboardSidebar() {
   const pathname = usePathname()
+  // The static export uses trailingSlash, so pathname is usually "/dashboard/".
+  const normalizedPath = pathname.replace(/\/+$/, '') || '/'
 
   return (
     <aside className="w-64 border-r border-border bg-black/20 flex flex-col">
@@ -33,7 +35,10 @@ export function DashboardSidebar() {
 
         <nav className="space-y-1">
           {navItems.map((item) => {
-            const isActive = pathname === item.href
+            const isActive =
+              item.href === '/dashboard'
+                ? normalizedPath === '/dashboard' || normalizedPath === '/peers'
+                : normalizedPath === item.href
 
             return (
               <Link
