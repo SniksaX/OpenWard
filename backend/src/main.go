@@ -1,17 +1,27 @@
 package main
 
 import (
+	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"openward/src/db"
 	"openward/src/middlewares"
 	"openward/src/routers"
 	"openward/src/utils"
+	"os"
 	"time"
 )
 
+// version is stamped at build time with -ldflags "-X main.version=v0.4.2".
+var version = "dev"
+
 func main() {
+	if showVersion(os.Args[1:]) {
+		fmt.Println(version)
+		return
+	}
 	if err := utils.InitSecret(); err != nil {
 		log.Fatal(err)
 	}
@@ -44,6 +54,16 @@ func main() {
 	if err := srv.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// showVersion reports whether -version was requested. It runs before any
+// config, database or WireGuard code.
+func showVersion(args []string) bool {
+	flags := flag.NewFlagSet("openward", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	show := flags.Bool("version", false, "print the version and exit")
+	_ = flags.Parse(args)
+	return *show
 }
 
 func newHTTPServer(handler http.Handler) *http.Server {
