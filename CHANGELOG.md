@@ -2,6 +2,14 @@
 
 All notable changes to OpenWard are documented in this file.
 
+## 0.6.0 - 2026-12-11
+
+### Added
+
+- Read-only MCP server on a separate streamable HTTP listener, with seven no-argument tools for WireGuard status, peers, memory, processes, disk, uptime, and firewall rules.
+- MCP access requires an admin-zone source address and a bearer token of at least 32 characters, with constant-time comparison and no dev bypass.
+- The MCP listener is disabled by default and a configuration or bind failure never stops the dashboard API on `:4444`.
+
 ## 0.5.0 - 2026-12-11
 
 ### Added
