@@ -57,22 +57,78 @@ sudo wg syncconf wg0 <(wg-quick strip wg0)
 
 ## Upgrading
 
-The database schema is created with `CREATE TABLE IF NOT EXISTS`; the server does
-**not** migrate older tables. If a release adds columns or constraints, stop the
-API and recreate the database:
+This section covers a release install in `/opt/openward` (the tarball layout from
+the quick install). Upgrades replace the binary and the static `dist/` only; the
+database and `wg0.conf` are never part of the archive.
+
+> **Never delete `database.db`.** It is the source of truth for every user and
+> peer: `wg0.conf` is regenerated from it, and an empty database means zero
+> peers, which drops the tunnel on the next reload.
+
+### 1. Back up
+
+Record the live peer count, stop the service, and take a consistent snapshot.
+Use the SQLite backup command rather than copying the file while it is open, and
+keep the backup private:
 
 ```bash
+set -euo pipefail
+umask 077
+backup="/var/backups/openward/$(date +%Y%m%d-%H%M%S)"
+sudo wg show wg0 peers | wc -l   # record this number
 sudo systemctl stop openward
-rm -f /data/database.db /data/database.db-wal /data/database.db-shm   # or $DB_PATH*
+sudo install -d -m 0700 "$backup"
+sudo install -m 0755 /opt/openward/openward "$backup/openward"
+sudo cp -a /opt/openward/dist "$backup/dist"
+sudo cp -a /etc/wireguard/wg0.conf "$backup/wg0.conf"
+sudo sqlite3 /opt/openward/database.db ".backup '$backup/database.db'"
+```
+
+### 2. Install the new release
+
+```bash
+cd /tmp
+curl -fsSLO "https://github.com/SniksaX/OpenWard/releases/latest/download/openward-linux-amd64.tar.gz"
+curl -fsSLO "https://github.com/SniksaX/OpenWard/releases/latest/download/SHA256SUMS"
+sha256sum -c SHA256SUMS --ignore-missing
+sudo install -d /opt/openward
+sudo tar -xzf openward-linux-amd64.tar.gz -C /opt/openward
 sudo systemctl start openward
 ```
 
-Then seed the first admin again (or restore from a backup) and re-deploy peers.
+Use `openward-linux-arm64.tar.gz` on ARM. The archive extracts `openward`,
+`dist/`, `.env.example`, `LICENSE`, `README.md` and `CHANGELOG.md` into
+`/opt/openward`; it never contains `database.db` or `wg0.conf`.
 
-Prebuilt release tarballs for Linux amd64/arm64 are published with a
-`SHA256SUMS` file — see [the latest release](https://github.com/SniksaX/OpenWard/releases/latest).
-The dashboard export is included, so no Node.js toolchain is needed on the
-gateway.
+### 3. Verify
+
+```bash
+curl -fsS http://127.0.0.1:4444/api/healthCheck
+sudo wg show wg0 peers | wc -l
+```
+
+`healthCheck` must return HTTP 200, and the peer count must match the number you
+recorded before the upgrade. If either check fails, roll back.
+
+### 4. Roll back
+
+```bash
+set -euo pipefail
+backup="/var/backups/openward/<timestamp>"
+sudo systemctl stop openward
+sudo install -m 0755 "$backup/openward" /opt/openward/openward
+sudo cp -a "$backup/dist/." /opt/openward/dist/
+sudo cp -a "$backup/wg0.conf" /etc/wireguard/wg0.conf
+sudo sqlite3 /opt/openward/database.db ".restore '$backup/database.db'"
+sudo systemctl start openward
+```
+
+`.restore` writes the backed-up database back in place; do not delete or recreate
+the file. Re-run the step 3 health check and peer count after rolling back.
+
+Databases created before the `peers.user_id` foreign key was added are not
+migrated automatically. That is a one-time schema change for very old installs
+(see [`backend/README.md`](../backend/README.md)), not part of a normal upgrade.
 
 ## Troubleshooting
 
