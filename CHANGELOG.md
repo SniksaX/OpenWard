@@ -2,6 +2,18 @@
 
 All notable changes to OpenWard are documented in this file.
 
+## 0.4.1 - 2026-12-11
+
+### Fixed
+
+- Merge live WireGuard handshake and transfer counters into `GET /api/peers` and the per-user peer list without writing to the database; "last seen" now shows a relative time instead of a hardcoded label.
+- Refuse to revoke an already revoked peer before touching the database or `wg0.conf`, and hide the internal `-rev-N` IP suffix in the UI.
+- Apply the selected peer sort order in the dashboard.
+- Remove the dead QR / Force-disconnect controls and the `/dashboard/config` link; the deploy page keeps its working QR display.
+- Remove the invented latency, uptime, kernel, version, and server-status values from the dashboard.
+- Show real RX/TX byte counters instead of decorative traffic bars.
+- Add a logout button and clear the stored token and redirect to the login page on any 401 response.
+
 ## 0.4.0 - 2026-12-10
 
 ### Added
