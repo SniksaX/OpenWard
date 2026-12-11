@@ -76,6 +76,12 @@ dashboard private. Confirm it is in place before the first start.
 Copy `.env.example` to `/etc/openward.env`. Production (`APP_ENV` not `dev`)
 refuses to start unless the WireGuard keys and endpoint parse.
 
+For a systemd install, empty `DB_PATH` in `/etc/openward.env` (`DB_PATH=`).
+`.env.example` ships `DB_PATH=/data/database.db` for the Docker image; with an
+empty value the server uses `./database.db`, resolved under
+`WorkingDirectory=/opt/openward`. Never delete that file — `wg0.conf` is
+regenerated from it, and an empty database means zero peers.
+
 | Variable | Required in production | Notes |
 | :--- | :--- | :--- |
 | `APP_SECRET` | yes, ≥32 bytes | JWT HMAC |
@@ -179,9 +185,9 @@ After=wg-quick@wg0.service
 Requires=wg-quick@wg0.service
 
 [Service]
-WorkingDirectory=/home/<user>/OpenWard/backend
+WorkingDirectory=/opt/openward
 EnvironmentFile=/etc/openward.env
-ExecStart=/home/<user>/OpenWard/backend/openward
+ExecStart=/opt/openward/openward
 Restart=on-failure
 
 [Install]
@@ -189,7 +195,9 @@ WantedBy=multi-user.target
 ```
 
 `SERVE_DIR` and `DB_PATH` default to `./dist` and `./database.db`, both relative
-to `WorkingDirectory`.
+to `WorkingDirectory`. For a source build (section 8), point `WorkingDirectory`
+and `ExecStart` at this repository's `backend/` folder instead, for example
+`ExecStart=/home/<user>/OpenWard/backend/openward`.
 
 ## 10. Docker (alternative)
 
