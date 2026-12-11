@@ -6,6 +6,7 @@ import { motion } from 'framer-motion'
 import { Network } from 'lucide-react'
 import { api, mapPeer } from '@/lib/api'
 import { useLiveStats } from '@/hooks/use-live-stats'
+import { formatLastSeen } from '@/lib/utils'
 import type { LivePeerStats, MappedPeer } from '@/lib/types'
 
 export default function DashboardPage() {
@@ -30,7 +31,9 @@ export default function DashboardPage() {
           rxTraffic: update.transfer_rx,
           txTraffic: update.transfer_tx,
           status: update.is_online ? 'online' : 'idle',
-          endpoint: update.endpoint
+          endpoint: update.endpoint,
+          handshake: update.last_handshake,
+          lastSeen: formatLastSeen(update.last_handshake),
         }
       }
       return p
@@ -46,8 +49,22 @@ export default function DashboardPage() {
     if (roleFilter !== 'all') {
       filtered = filtered.filter(p => p.role === roleFilter)
     }
-    return filtered
-  }, [peers, searchQuery, roleFilter])
+
+    const statusRank: Record<string, number> = { online: 0, idle: 1, warning: 2, offline: 3 }
+    return filtered.sort((a, b) => {
+      switch (sortBy) {
+        case 'name':
+          return a.identifier.localeCompare(b.identifier)
+        case 'traffic':
+          return (b.rxTraffic + b.txTraffic) - (a.rxTraffic + a.txTraffic) || a.identifier.localeCompare(b.identifier)
+        case 'status':
+          return (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9) || a.identifier.localeCompare(b.identifier)
+        case 'last_seen':
+        default:
+          return b.handshake - a.handshake || a.identifier.localeCompare(b.identifier)
+      }
+    })
+  }, [peers, searchQuery, roleFilter, sortBy])
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex flex-col h-full">
