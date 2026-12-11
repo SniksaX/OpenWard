@@ -5,8 +5,6 @@ import { AlertTriangle, FileDown, Trash2 } from 'lucide-react'
 
 interface NodeOperationsProps {
   onExportConfig: () => void
-  onRenderQR?: () => void
-  onDisconnect?: () => void
   onRevoke: () => void
 }
 
