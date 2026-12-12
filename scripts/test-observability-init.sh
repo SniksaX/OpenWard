@@ -53,7 +53,18 @@ fi
 grep -qi "must not be empty" "$temporary/err3" || fail "empty password error message missing"
 grep -q "test-smtp-password" "$temporary/err3" && fail "SMTP password leaked to stderr on refusal"
 
-OBS_SKIP_CHOWN=1 OBS_SECRETS_DIR="$secrets" bash "$script" --check >"$temporary/check_out" 2>&1 || fail "check mode failed: $(cat "$temporary/check_out")"
-grep -q "^OK$" "$temporary/check_out" || fail "check mode did not print OK"
+rendered="$temporary/rendered-alertmanager.yml"
+printf 'dummy-rendered-config\n' >"$rendered"
+chmod 644 "$rendered"
+OBS_SKIP_CHOWN=1 OBS_SECRETS_DIR="$secrets" OBS_RENDERED_CONFIG="$rendered" bash "$script" --check >"$temporary/check_out" 2>&1 || fail "check mode failed: $(cat "$temporary/check_out")"
+grep -q "^OK" "$temporary/check_out" || fail "check mode did not print OK"
+grep -q "does not verify that the stack is running" "$temporary/check_out" || fail "check OK wording does not say it does not verify the running stack"
+
+chmod 600 "$rendered"
+if OBS_SKIP_CHOWN=1 OBS_SECRETS_DIR="$secrets" OBS_RENDERED_CONFIG="$rendered" bash "$script" --check >"$temporary/check_bad" 2>&1; then
+  fail "check mode accepted a rendered config that the container user cannot read"
+fi
+grep -qi "world-readable" "$temporary/check_bad" || fail "unreadable rendered config error message missing"
+chmod 644 "$rendered"
 
 echo "observability-init tests passed"
