@@ -21,7 +21,7 @@ chmod +x "$temporary/bin/docker"
 fake_log="$temporary/docker.args"
 env_file="$temporary/observability.env"
 cat >"$env_file" <<EOF
-GRAFANA_BIND=127.0.0.2
+OBS_VPN_BIND=127.0.0.2
 SECRET_SENTINEL=super-secret-value
 SHOULD_NOT_SOURCE=\$(touch "$temporary/sourced-marker")
 EOF
@@ -35,7 +35,7 @@ run_wrapper() {
   : >"$fake_log"
   local -a env_args=(env "PATH=$temporary/bin:$PATH" "FAKE_DOCKER_LOG=$fake_log" "OBS_ENV_FILE=$envfile")
   if [[ "$bind_mode" == "set" ]]; then
-    env_args+=("GRAFANA_BIND=$bind_value")
+    env_args+=("OBS_VPN_BIND=$bind_value")
   fi
   set +e
   "${env_args[@]}" bash "$root/scripts/observability.sh" "$@" >"$temporary/out" 2>"$temporary/err"
@@ -44,10 +44,11 @@ run_wrapper() {
 }
 
 expected_compose="compose -p openward-observability -f $root/docker-compose.observability.yml"
+expected_vpn_compose="compose -p openward-observability -f $root/docker-compose.observability.yml -f $root/docker-compose.observability.vpn.yml"
 
 run_wrapper set 127.0.0.2 "$env_file" up
 [[ "$status" == "0" ]] || fail "valid binding from env file failed: $(cat "$temporary/err")"
-grep -qF -- "$expected_compose --env-file $env_file up -d" "$fake_log" \
+grep -qF -- "$expected_vpn_compose --env-file $env_file up -d" "$fake_log" \
   || fail "unexpected compose arguments: $(cat "$fake_log")"
 [[ ! -e "$temporary/sourced-marker" ]] || fail "the wrapper sourced the env file"
 if grep -qF "super-secret-value" "$temporary/out" "$temporary/err"; then
@@ -69,7 +70,7 @@ done
 for bind in 0.0.0.0 "" "::" 10.200.200.2 192.168.1.5 example.com; do
   run_wrapper set "$bind" "$temporary/missing.env" ps
   [[ "$status" != "0" ]] || fail "invalid binding '$bind' was accepted"
-  grep -q "GRAFANA_BIND" "$temporary/err" || fail "missing GRAFANA_BIND message for '$bind'"
+  grep -q "OBS_VPN_BIND" "$temporary/err" || fail "missing OBS_VPN_BIND message for '$bind'"
   [[ ! -s "$fake_log" ]] || fail "docker was called for invalid binding '$bind'"
 done
 
