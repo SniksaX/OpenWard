@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -178,4 +179,65 @@ func TestEndpointChangeCollectorConcurrentScrapes(t *testing.T) {
 		}()
 	}
 	waitGroup.Wait()
+}
+
+type lockProbeSource struct {
+	mu        *sync.Mutex
+	unlocked  int32
+	snapshots []stats.Snapshot
+	next      int32
+}
+
+func (s *lockProbeSource) Snapshot() (stats.Snapshot, error) {
+	if s.mu.TryLock() {
+		s.mu.Unlock()
+		atomic.AddInt32(&s.unlocked, 1)
+	}
+	index := int(atomic.AddInt32(&s.next, 1)) - 1
+	if index >= len(s.snapshots) {
+		index = len(s.snapshots) - 1
+	}
+	return s.snapshots[index], nil
+}
+
+func TestEndpointCollectorReadsSnapshotUnderLock(t *testing.T) {
+	tests := []struct {
+		name    string
+		peers   []stats.Peer
+		scrapes int
+	}{
+		{
+			name:    "single scrape",
+			peers:   []stats.Peer{endpointPeer("alpha", "10.200.200.2", "203.0.113.1:51820")},
+			scrapes: 1,
+		},
+		{
+			name:    "concurrent scrapes",
+			peers:   []stats.Peer{endpointPeer("alpha", "10.200.200.2", "203.0.113.1:51820")},
+			scrapes: 16,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			source := &lockProbeSource{snapshots: []stats.Snapshot{{Peers: tc.peers}}}
+			collector := newEndpointChangeCollector(source)
+			source.mu = &collector.mu
+
+			var waitGroup sync.WaitGroup
+			for i := 0; i < tc.scrapes; i++ {
+				waitGroup.Add(1)
+				go func() {
+					defer waitGroup.Done()
+					ch := make(chan prometheus.Metric, 256)
+					collector.Collect(ch)
+				}()
+			}
+			waitGroup.Wait()
+
+			if got := atomic.LoadInt32(&source.unlocked); got != 0 {
+				t.Fatalf("snapshot was read without holding the collector mutex %d times", got)
+			}
+		})
+	}
 }
