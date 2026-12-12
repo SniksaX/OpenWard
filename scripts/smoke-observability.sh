@@ -43,6 +43,12 @@ require envsubst
 require ss
 require python3
 
+if GRAFANA_BIND=0.0.0.0 OBS_ENV_FILE="$temporary/missing.env" \
+  "$root/scripts/observability.sh" ps >"$temporary/wrapper.out" 2>"$temporary/wrapper.err"; then
+  fail "the observability wrapper accepted GRAFANA_BIND=0.0.0.0"
+fi
+grep -q "GRAFANA_BIND" "$temporary/wrapper.err" || fail "wrapper refusal message missing GRAFANA_BIND"
+
 for port in 3000 9090 9093 9094; do
   if ss -ltn 2>/dev/null | grep -E "[:.]$port([[:space:]]|$)" >/dev/null; then
     echo "refusing to run: port $port is already listening; an existing stack may be running" >&2
