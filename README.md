@@ -15,11 +15,11 @@
 
 **[Latest release](https://github.com/SniksaX/OpenWard/releases/latest)** · [Changelog](CHANGELOG.md)
 
-## What's new in v0.6.0
+## What's new in v0.7.0
 
-- Read-only MCP server with seven no-argument tools for gateway status, peers, memory, processes, disk, uptime, and firewall rules.
-- Admin-zone source IP plus bearer token authentication, disabled unless `MCP_TOKEN` is set.
-- Konsolai setup instructions in the operations guide.
+- Firewall drop counters, endpoint change tracking, and a `METRICS_TOKEN` for container scrapes.
+- Docker Compose observability stack with Prometheus, Alertmanager, Grafana and alert rules for all five signals.
+- The MCP `firewall_rules` tool now errors past 32 KiB instead of truncating; the Wardbell design document is added.
 
 <p align="center">
   <img src="docs/assets/screenshots/dashboard.png" alt="Dashboard" width="100%">
