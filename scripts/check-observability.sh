@@ -16,6 +16,9 @@ if ! command -v envsubst >/dev/null 2>&1; then
   exit 1
 fi
 
+echo "testing observability init"
+"$root/scripts/test-observability-init.sh"
+
 echo "checking prometheus config"
 docker run --rm --network none \
   --entrypoint promtool \
