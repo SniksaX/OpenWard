@@ -52,6 +52,8 @@ chmod 0644 \
 
 run_step "observability init tests" bash "$root/scripts/test-observability-init.sh"
 
+run_step "alertmanager render tests" bash "$root/scripts/test-render-alertmanager.sh"
+
 run_step "prometheus config" docker run --rm --network none \
   --entrypoint promtool \
   -v "$root/observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
