@@ -217,8 +217,9 @@ preshared keys, or client configs.
 | `firewall_rules` | `iptables -S FORWARD` and `iptables -t nat -S POSTROUTING`. |
 
 `firewall_rules` runs only those two fixed commands without a shell, with a
-5-second timeout and capped output. No other command execution is exposed and no
-tool reads a file by a caller supplied path.
+5-second timeout and a 32 KiB output cap; above the cap the tool returns an
+error. No other command execution is exposed and no tool reads a file by a
+caller supplied path.
 
 ### Konsolai
 
