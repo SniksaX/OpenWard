@@ -10,51 +10,45 @@ and the MCP server are independent of it.
 
 - Docker and Docker Compose v2 installed on the gateway.
 - `envsubst` from gettext on the host (used by the render and check scripts).
-- `METRICS_TOKEN` set in `/etc/openward.env` to at least 32 characters, then
-  restart OpenWard:
-
-```bash
-openssl rand -hex 32
-# Set the output as METRICS_TOKEN in /etc/openward.env, then:
-sudo systemctl restart openward
-```
-
-- A rendered Alertmanager config (see below).
+- A filled Alertmanager environment file and a rendered Alertmanager config
+  (the bootstrap script below prints both steps).
 
 ## Secrets
 
-Secrets are files under `observability/secrets`, mounted read-only into the
-containers. The directory is ignored by git. Create the files with `umask 077`,
-owner 65534 (nobody, prometheus and alertmanager) or 472 (grafana), and mode
-0400:
+Run the bootstrap script from the repository root. It generates the metrics
+token and the Grafana admin password, prompts once for the SMTP password,
+writes the three files under `observability/secrets` with the container owners
+and mode 0400, keeps the directory root-owned and mode 0700, and prints the
+next steps. It never prints a secret and never overwrites an existing file:
 
 ```bash
-umask 077
-mkdir -p observability/secrets
-
-token="$(openssl rand -hex 32)"
-printf '%s' "$token" > observability/secrets/metrics_token
-printf '%s' '<smtp-password>' > observability/secrets/smtp_password
-printf '%s' "$(openssl rand -base64 24)" > observability/secrets/grafana_admin_password
-
-sudo chown 65534:65534 observability/secrets/metrics_token observability/secrets/smtp_password
-sudo chown 472:472 observability/secrets/grafana_admin_password
-chmod 0400 observability/secrets/*
+./scripts/observability-init.sh
 ```
 
-Use the same `token` value as `METRICS_TOKEN` in `/etc/openward.env`. The
-`<smtp-password>` placeholder is the SMTP password from your provider.
+The script prints the exact `sudo sh -c` command that appends `METRICS_TOKEN` to
+`/etc/openward.env` without echoing the token, plus the restart, render and
+compose commands. Run those steps in order. Ownership changes need `sudo` when
+you are not root; `OBS_SKIP_CHOWN=1` skips them and is for tests only.
 
-Copy the Alertmanager environment file, fill the placeholders from your
-provider documentation, and render it:
+Fill the Alertmanager values and render the config:
 
 ```bash
 cp observability/.env.observability.example observability/.env.observability
-# edit observability/.env.observability
+# edit the placeholders from your provider documentation
 ./scripts/render-alertmanager.sh
 ```
 
 The rendered `observability/alertmanager/alertmanager.yml` is ignored by git.
+
+Check the installation without changing anything:
+
+```bash
+./scripts/observability-init.sh --check
+```
+
+`--check` verifies the files exist with the right owners and modes, that the
+token is at least 32 bytes, and that nothing from the stack listens on a
+non-loopback address. It prints `OK` or the exact problem.
 
 ## Start, stop, upgrade, uninstall
 
@@ -107,10 +101,13 @@ Open `http://127.0.0.1:3000` and sign in as `admin` with the password in
 Metrics reachable with the token from loopback:
 
 ```bash
-curl -fsS -H "Authorization: Bearer $(cat observability/secrets/metrics_token)" \
-  http://127.0.0.1:4444/metrics \
+{ printf 'header = "Authorization: Bearer '; cat observability/secrets/metrics_token; printf '"\n'; } \
+  | curl -fsS -K - http://127.0.0.1:4444/metrics \
   | grep -E '^openward_firewall_(rules_matched|scrape_success)'
 ```
+
+The token is passed through curl's config reader on stdin, so it does not appear
+in the process list.
 
 Expected output:
 
@@ -140,8 +137,10 @@ Expected output: `"health":"up"`.
 
 - Every listener binds `127.0.0.1`; use an SSH tunnel for Grafana. Do not publish
   these ports on the VPN address or the public IP.
-- The metrics token and SMTP password are files owned by the container users and
-  mode `0400`. The repository only contains placeholders and an example file.
+- The secrets directory is root-owned and mode `0700`. Each secret is
+  bind-mounted as a single file and owned by its container user with mode
+  `0400`, so a container can read only its own file. The repository only
+  contains placeholders and an example file.
 - Email contains alert labels and annotations only. No raw logs, no peer private
   keys, no preshared keys, and no client configs are sent.
 
