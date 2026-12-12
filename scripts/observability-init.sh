@@ -2,12 +2,15 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib/observability-bind.sh
+source "$root/scripts/lib/observability-bind.sh"
 secrets_dir="${OBS_SECRETS_DIR:-$root/observability/secrets}"
 case "$secrets_dir" in
   /*) ;;
   *) secrets_dir="$root/$secrets_dir" ;;
 esac
 rendered_config="${OBS_RENDERED_CONFIG:-$root/observability/alertmanager/alertmanager.yml}"
+env_file="${OBS_ENV_FILE:-$root/observability/.env.observability}"
 skip_chown="${OBS_SKIP_CHOWN:-0}"
 euid="$(id -u)"
 
@@ -26,6 +29,17 @@ case "${1:-}" in
   --check-running) mode="check-running" ;;
   *) usage ;;
 esac
+
+# GRAFANA_BIND: shell environment wins, then the env file, then the default.
+if [[ ${GRAFANA_BIND+x} ]]; then
+  grafana_bind="$GRAFANA_BIND"
+elif [[ -f "$env_file" ]] && grep -qE '^[[:space:]]*GRAFANA_BIND[[:space:]]*=' "$env_file"; then
+  grafana_bind="$(sed -n 's/^[[:space:]]*GRAFANA_BIND[[:space:]]*=[[:space:]]*//p' "$env_file" | tail -1)"
+  grafana_bind="${grafana_bind%$'\r'}"
+  grafana_bind="$(printf '%s' "$grafana_bind" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/^"//; s/"$//')"
+else
+  grafana_bind="127.0.0.1"
+fi
 
 require() {
   command -v "$1" >/dev/null 2>&1 || {
@@ -122,21 +136,35 @@ if [[ "$mode" == "check" ]]; then
     echo "note: $rendered_config is not rendered yet; run ./scripts/render-alertmanager.sh before starting the stack" >&2
   fi
 
+  if ! valid_grafana_bind "$grafana_bind"; then
+    echo "problem: $(grafana_bind_message); got '$grafana_bind'" >&2
+    problems=1
+  fi
+
   if command -v ss >/dev/null 2>&1; then
-    for port in 3000 9090 9093 9094; do
+    for port in 9090 9093; do
       while IFS= read -r line; do
         [[ -z "$line" ]] && continue
-        if [[ "$port" == "9094" ]]; then
-          echo "problem: unexpected listener on port 9094: $line" >&2
-          problems=1
-        elif [[ "$line" == *"127.0.0.1:$port"* || "$line" == *"[::1]:$port"* ]]; then
+        if [[ "$line" == *"127.0.0.1:$port"* || "$line" == *"[::1]:$port"* ]]; then
           continue
-        else
-          echo "problem: port $port is not loopback only: $line" >&2
-          problems=1
         fi
+        echo "problem: port $port is not loopback only: $line" >&2
+        problems=1
       done < <(listener_lines "$port")
     done
+    while IFS= read -r line; do
+      [[ -z "$line" ]] && continue
+      if [[ "$line" == *"$grafana_bind:3000"* ]]; then
+        continue
+      fi
+      echo "problem: port 3000 is not on the configured GRAFANA_BIND address $grafana_bind: $line" >&2
+      problems=1
+    done < <(listener_lines 3000)
+    while IFS= read -r line; do
+      [[ -z "$line" ]] && continue
+      echo "problem: unexpected listener on port 9094: $line" >&2
+      problems=1
+    done < <(listener_lines 9094)
   else
     echo "problem: ss is required for the listener check" >&2
     problems=1
@@ -153,6 +181,10 @@ if [[ "$mode" == "check-running" ]]; then
   require docker
   require curl
   require ss
+  if ! valid_grafana_bind "$grafana_bind"; then
+    echo "error: $(grafana_bind_message); got '$grafana_bind'" >&2
+    exit 1
+  fi
   problems=0
   pass() {
     echo "PASS: $1"
@@ -181,7 +213,12 @@ if [[ "$mode" == "check-running" ]]; then
     fail "running services are not exactly prometheus, alertmanager and grafana"
   fi
 
-  for port in 3000 9090 9093; do
+  if listener_lines 3000 | grep -qF "$grafana_bind:3000"; then
+    pass "listener on $grafana_bind:3000"
+  else
+    fail "no listener on $grafana_bind:3000"
+  fi
+  for port in 9090 9093; do
     if listener_lines "$port" | grep -qE "127\.0\.0\.1:$port([[:space:]]|$)"; then
       pass "listener on 127.0.0.1:$port"
     else
@@ -193,7 +230,13 @@ if [[ "$mode" == "check-running" ]]; then
   else
     pass "no listener on port 9094"
   fi
-  for port in 3000 9090 9093 9094; do
+  bad="$(listener_lines 3000 | grep -vF "$grafana_bind:3000" || true)"
+  if [[ -n "$bad" ]]; then
+    fail "port 3000 listens on an address other than $grafana_bind: $bad"
+  else
+    pass "port 3000 is on the configured GRAFANA_BIND address"
+  fi
+  for port in 9090 9093; do
     bad="$(listener_lines "$port" | grep -vE '(127\.0\.0\.1|\[::1\]):'"$port" || true)"
     if [[ -n "$bad" ]]; then
       fail "port $port listens outside loopback: $bad"
@@ -212,7 +255,7 @@ if [[ "$mode" == "check-running" ]]; then
   else
     fail "alertmanager /-/ready"
   fi
-  if health="$(curl -fsS --max-time 5 http://127.0.0.1:3000/api/health 2>/dev/null)" \
+  if health="$(curl -fsS --max-time 5 "http://$grafana_bind:3000/api/health" 2>/dev/null)" \
     && printf '%s' "$health" | grep -Eq '"database"[[:space:]]*:[[:space:]]*"ok"'; then
     pass "grafana database is ok"
   else
@@ -237,7 +280,7 @@ if [[ "$mode" == "check-running" ]]; then
   if ((problems != 0)); then
     exit 1
   fi
-  echo "OK: the observability stack is running and reachable on loopback."
+  echo "OK: the observability stack is running and reachable on the configured addresses."
   exit 0
 fi
 
