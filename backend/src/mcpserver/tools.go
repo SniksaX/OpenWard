@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"openward/src/hostcmd"
 )
 
 const (
@@ -219,10 +221,10 @@ func firewallRules(ctx context.Context, deps Deps) (*mcp.CallToolResult, error) 
 	return jsonResult(firewallPayload{Forward: forward, NATPostrouting: postrouting})
 }
 
-func runFixed(ctx context.Context, runner Runner, argv []string) (string, error) {
+func runFixed(ctx context.Context, runner hostcmd.Runner, argv []string) (string, error) {
 	commandCtx, cancel := context.WithTimeout(ctx, firewallTimeout)
 	defer cancel()
-	output, err := runner.Run(commandCtx, argv)
+	output, err := runner.Run(commandCtx, argv, maxCommandOutput)
 	if err != nil {
 		return "", fmt.Errorf("%s failed: %w", strings.Join(argv, " "), err)
 	}

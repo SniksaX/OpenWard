@@ -1,10 +1,8 @@
 package mcpserver
 
 import (
-	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -14,6 +12,7 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl"
 
 	"openward/src/db"
+	"openward/src/hostcmd"
 	"openward/src/services"
 	"openward/src/stats"
 )
@@ -72,11 +71,6 @@ type DiskSource interface {
 	Statfs(path string) (DiskUsage, error)
 }
 
-// Runner runs one fixed argv. It never uses a shell.
-type Runner interface {
-	Run(ctx context.Context, argv []string) ([]byte, error)
-}
-
 // SnapshotSource returns the read-only peer snapshot.
 type SnapshotSource interface {
 	Snapshot() (stats.Snapshot, error)
@@ -89,7 +83,7 @@ type Deps struct {
 	PeerKeys  PeerKeysSource
 	Proc      ProcFS
 	Disk      DiskSource
-	Runner    Runner
+	Runner    hostcmd.Runner
 }
 
 // NewDeps builds the production dependencies from the application database.
@@ -101,7 +95,7 @@ func NewDeps(app *db.AppDB) Deps {
 		PeerKeys:  peerKeysSource{repo: app.Peers},
 		Proc:      osProcSource{root: "/proc"},
 		Disk:      osDiskSource{},
-		Runner:    execRunner{},
+		Runner:    hostcmd.ExecRunner{},
 	}
 }
 
@@ -261,13 +255,4 @@ func (osDiskSource) Statfs(path string) (DiskUsage, error) {
 		usage.UsedPercent = float64(used) / float64(total) * 100
 	}
 	return usage, nil
-}
-
-type execRunner struct{}
-
-func (execRunner) Run(ctx context.Context, argv []string) ([]byte, error) {
-	if len(argv) == 0 {
-		return nil, fmt.Errorf("empty command")
-	}
-	return exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
 }

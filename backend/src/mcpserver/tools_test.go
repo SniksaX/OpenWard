@@ -9,6 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"openward/src/hostcmd"
 	"openward/src/stats"
 	"openward/src/types"
 )
@@ -82,7 +83,7 @@ type fakeRunner struct {
 	errOn   string
 }
 
-func (f fakeRunner) Run(ctx context.Context, argv []string) ([]byte, error) {
+func (f fakeRunner) Run(ctx context.Context, argv []string, maxOutput int) ([]byte, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		return nil, errors.New("command context has no deadline")
 	}
@@ -90,10 +91,14 @@ func (f fakeRunner) Run(ctx context.Context, argv []string) ([]byte, error) {
 	if key == f.errOn {
 		return nil, errors.New("exit status 1")
 	}
-	if output, ok := f.outputs[key]; ok {
-		return []byte(output), nil
+	output, ok := f.outputs[key]
+	if !ok {
+		return nil, errors.New("unexpected command: " + key)
 	}
-	return nil, errors.New("unexpected command: " + key)
+	if maxOutput > 0 && len(output) > maxOutput {
+		return nil, hostcmd.ErrOutputTooLarge
+	}
+	return []byte(output), nil
 }
 
 func healthyDeps() Deps {
