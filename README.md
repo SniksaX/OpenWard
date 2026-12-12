@@ -15,6 +15,12 @@
 
 **[Latest release](https://github.com/SniksaX/OpenWard/releases/latest)** · [Changelog](CHANGELOG.md)
 
+## What's new in v0.7.2
+
+- Optional `GRAFANA_BIND=10.200.200.1` lets admin VPN peers open Grafana on the gateway address; the default stays loopback-only.
+- New `scripts/observability.sh` wrapper validates the bind and reuses the observability env file.
+- The OpenWard binary is unchanged from v0.7.1.
+
 ## What's new in v0.7.1
 
 - Fixed the observability stack failing to start on hosts where `no-new-privileges` breaks container exec.
