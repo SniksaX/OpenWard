@@ -2,6 +2,22 @@
 
 All notable changes to OpenWard are documented in this file.
 
+## 0.7.2 - 2026-12-12
+
+### Added
+
+- `GRAFANA_BIND` opt-in to bind Grafana to `10.200.200.1` for admin VPN peers; the default stays `127.0.0.1`.
+- `scripts/observability.sh`, a Compose wrapper that validates `GRAFANA_BIND` and uses the observability env file.
+
+### Changed
+
+- The pre-start and running-stack checks accept the configured Grafana bind, keep Prometheus and Alertmanager loopback-only, and validate `GRAFANA_BIND`.
+
+### Docs
+
+- Documented reaching Grafana over the VPN, the ufw rule, boot order, and the corresponding troubleshooting entry.
+- The OpenWard binary is unchanged from 0.7.1.
+
 ## 0.7.1 - 2026-12-12
 
 ### Fixed
