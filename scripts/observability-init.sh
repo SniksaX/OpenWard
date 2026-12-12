@@ -30,15 +30,21 @@ case "${1:-}" in
   *) usage ;;
 esac
 
-# GRAFANA_BIND: shell environment wins, then the env file, then the default.
-if [[ ${GRAFANA_BIND+x} ]]; then
-  grafana_bind="$GRAFANA_BIND"
-elif [[ -f "$env_file" ]] && grep -qE '^[[:space:]]*GRAFANA_BIND[[:space:]]*=' "$env_file"; then
-  grafana_bind="$(sed -n 's/^[[:space:]]*GRAFANA_BIND[[:space:]]*=[[:space:]]*//p' "$env_file" | tail -1)"
-  grafana_bind="${grafana_bind%$'\r'}"
-  grafana_bind="$(printf '%s' "$grafana_bind" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/^"//; s/"$//')"
-else
-  grafana_bind="127.0.0.1"
+# OBS_VPN_BIND: shell environment wins, then the env file, then no VPN bind.
+vpn_bind_set="false"
+obs_vpn_bind=""
+if [[ ${OBS_VPN_BIND+x} ]]; then
+  obs_vpn_bind="$OBS_VPN_BIND"
+  vpn_bind_set="true"
+elif [[ -f "$env_file" ]] && grep -qE '^[[:space:]]*OBS_VPN_BIND[[:space:]]*=' "$env_file"; then
+  obs_vpn_bind="$(sed -n 's/^[[:space:]]*OBS_VPN_BIND[[:space:]]*=[[:space:]]*//p' "$env_file" | tail -1)"
+  obs_vpn_bind="${obs_vpn_bind%$'\r'}"
+  obs_vpn_bind="$(printf '%s' "$obs_vpn_bind" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/^"//; s/"$//')"
+  vpn_bind_set="true"
+fi
+vpn_mode="false"
+if [[ "$vpn_bind_set" == "true" ]] && valid_obs_vpn_bind "$obs_vpn_bind"; then
+  vpn_mode="true"
 fi
 
 require() {
@@ -136,8 +142,8 @@ if [[ "$mode" == "check" ]]; then
     echo "note: $rendered_config is not rendered yet; run ./scripts/render-alertmanager.sh before starting the stack" >&2
   fi
 
-  if ! valid_grafana_bind "$grafana_bind"; then
-    echo "problem: $(grafana_bind_message); got '$grafana_bind'" >&2
+  if [[ "$vpn_bind_set" == "true" ]] && ! valid_obs_vpn_bind "$obs_vpn_bind"; then
+    echo "problem: $(obs_vpn_bind_message); got '$obs_vpn_bind'" >&2
     problems=1
   fi
 
@@ -148,16 +154,22 @@ if [[ "$mode" == "check" ]]; then
         if [[ "$line" == *"127.0.0.1:$port"* || "$line" == *"[::1]:$port"* ]]; then
           continue
         fi
-        echo "problem: port $port is not loopback only: $line" >&2
+        if [[ "$vpn_mode" == "true" && "$line" == *"$obs_vpn_bind:$port"* ]]; then
+          continue
+        fi
+        echo "problem: port $port listens on an unexpected address: $line" >&2
         problems=1
       done < <(listener_lines "$port")
     done
     while IFS= read -r line; do
       [[ -z "$line" ]] && continue
-      if [[ "$line" == *"$grafana_bind:3000"* ]]; then
+      if [[ "$line" == *"127.0.0.1:3000"* || "$line" == *"[::1]:3000"* ]]; then
         continue
       fi
-      echo "problem: port 3000 is not on the configured GRAFANA_BIND address $grafana_bind: $line" >&2
+      if [[ "$vpn_mode" == "true" && "$line" == *"$obs_vpn_bind:3000"* ]]; then
+        continue
+      fi
+      echo "problem: port 3000 listens on an unexpected address: $line" >&2
       problems=1
     done < <(listener_lines 3000)
     while IFS= read -r line; do
@@ -181,8 +193,8 @@ if [[ "$mode" == "check-running" ]]; then
   require docker
   require curl
   require ss
-  if ! valid_grafana_bind "$grafana_bind"; then
-    echo "error: $(grafana_bind_message); got '$grafana_bind'" >&2
+  if [[ "$vpn_bind_set" == "true" ]] && ! valid_obs_vpn_bind "$obs_vpn_bind"; then
+    echo "error: $(obs_vpn_bind_message); got '$obs_vpn_bind'" >&2
     exit 1
   fi
   problems=0
@@ -213,53 +225,115 @@ if [[ "$mode" == "check-running" ]]; then
     fail "running services are not exactly prometheus, alertmanager and grafana"
   fi
 
-  if listener_lines 3000 | grep -qF "$grafana_bind:3000"; then
-    pass "listener on $grafana_bind:3000"
-  else
-    fail "no listener on $grafana_bind:3000"
-  fi
-  for port in 9090 9093; do
-    if listener_lines "$port" | grep -qE "127\.0\.0\.1:$port([[:space:]]|$)"; then
-      pass "listener on 127.0.0.1:$port"
-    else
-      fail "no listener on 127.0.0.1:$port"
+  wildcard_found=0
+  for port in 3000 9090 9093 9094; do
+    if listener_lines "$port" | grep -qE '(^|[[:space:]])(0\.0\.0\.0|\[::\]):'"$port"'([[:space:]]|$)'; then
+      fail "wildcard listener on port $port"
+      wildcard_found=1
     fi
   done
+  if ((wildcard_found == 0)); then
+    pass "no wildcard listeners on 3000, 9090, 9093 or 9094"
+  fi
   if [[ -n "$(listener_lines 9094)" ]]; then
     fail "unexpected listener on port 9094"
   else
     pass "no listener on port 9094"
   fi
-  bad="$(listener_lines 3000 | grep -vF "$grafana_bind:3000" || true)"
-  if [[ -n "$bad" ]]; then
-    fail "port 3000 listens on an address other than $grafana_bind: $bad"
-  else
-    pass "port 3000 is on the configured GRAFANA_BIND address"
-  fi
-  for port in 9090 9093; do
-    bad="$(listener_lines "$port" | grep -vE '(127\.0\.0\.1|\[::1\]):'"$port" || true)"
-    if [[ -n "$bad" ]]; then
-      fail "port $port listens outside loopback: $bad"
-    else
-      pass "port $port is loopback only"
-    fi
-  done
 
-  if curl -fsS --max-time 5 http://127.0.0.1:9090/-/ready >/dev/null 2>&1; then
-    pass "prometheus /-/ready"
+  if [[ "$vpn_mode" == "true" ]]; then
+    for spec in "127.0.0.1:9090" "127.0.0.1:9093" "$obs_vpn_bind:9090" "$obs_vpn_bind:9093" "$obs_vpn_bind:3000"; do
+      address="${spec%:*}"
+      port="${spec##*:}"
+      if listener_lines "$port" | grep -qF "$address:$port"; then
+        pass "listener on $spec"
+      else
+        fail "no listener on $spec"
+      fi
+    done
+    for port in 9090 9093; do
+      bad="$(listener_lines "$port" | grep -vE '(127\.0\.0\.1|\[::1\]):'"$port" | grep -vF "$obs_vpn_bind:$port" || true)"
+      if [[ -n "$bad" ]]; then
+        fail "port $port listens on an unexpected address: $bad"
+      else
+        pass "port $port listens only on loopback and $obs_vpn_bind"
+      fi
+    done
+    bad="$(listener_lines 3000 | grep -vE '(127\.0\.0\.1|\[::1\]):3000' | grep -vF "$obs_vpn_bind:3000" || true)"
+    if [[ -n "$bad" ]]; then
+      fail "port 3000 listens on an unexpected address: $bad"
+    else
+      pass "port 3000 listens only on the VPN bind"
+    fi
+
+    if curl -fsS --max-time 5 http://127.0.0.1:9090/-/ready >/dev/null 2>&1; then
+      pass "prometheus /-/ready on loopback"
+    else
+      fail "prometheus /-/ready on loopback"
+    fi
+    if curl -fsS --max-time 5 "http://$obs_vpn_bind:9090/-/ready" >/dev/null 2>&1; then
+      pass "prometheus /-/ready on the VPN bind"
+    else
+      fail "prometheus /-/ready on the VPN bind"
+    fi
+    if curl -fsS --max-time 5 http://127.0.0.1:9093/-/ready >/dev/null 2>&1; then
+      pass "alertmanager /-/ready on loopback"
+    else
+      fail "alertmanager /-/ready on loopback"
+    fi
+    if curl -fsS --max-time 5 "http://$obs_vpn_bind:9093/-/ready" >/dev/null 2>&1; then
+      pass "alertmanager /-/ready on the VPN bind"
+    else
+      fail "alertmanager /-/ready on the VPN bind"
+    fi
+    if health="$(curl -fsS --max-time 5 "http://$obs_vpn_bind:3000/api/health" 2>/dev/null)" \
+      && printf '%s' "$health" | grep -Eq '"database"[[:space:]]*:[[:space:]]*"ok"'; then
+      pass "grafana database is ok on the VPN bind"
+    else
+      fail "grafana /api/health database is not ok on the VPN bind"
+    fi
   else
-    fail "prometheus /-/ready"
-  fi
-  if curl -fsS --max-time 5 http://127.0.0.1:9093/-/ready >/dev/null 2>&1; then
-    pass "alertmanager /-/ready"
-  else
-    fail "alertmanager /-/ready"
-  fi
-  if health="$(curl -fsS --max-time 5 "http://$grafana_bind:3000/api/health" 2>/dev/null)" \
-    && printf '%s' "$health" | grep -Eq '"database"[[:space:]]*:[[:space:]]*"ok"'; then
-    pass "grafana database is ok"
-  else
-    fail "grafana /api/health database is not ok"
+    if listener_lines 3000 | grep -qE "127\.0\.0\.1:3000([[:space:]]|$)"; then
+      pass "listener on 127.0.0.1:3000"
+    else
+      fail "no listener on 127.0.0.1:3000"
+    fi
+    for port in 9090 9093; do
+      if listener_lines "$port" | grep -qE "127\.0\.0\.1:$port([[:space:]]|$)"; then
+        pass "listener on 127.0.0.1:$port"
+      else
+        fail "no listener on 127.0.0.1:$port"
+      fi
+      bad="$(listener_lines "$port" | grep -vE '(127\.0\.0\.1|\[::1\]):'"$port" || true)"
+      if [[ -n "$bad" ]]; then
+        fail "port $port listens outside loopback: $bad"
+      else
+        pass "port $port is loopback only"
+      fi
+    done
+    bad="$(listener_lines 3000 | grep -vE '(127\.0\.0\.1|\[::1\]):3000' || true)"
+    if [[ -n "$bad" ]]; then
+      fail "port 3000 listens outside loopback: $bad"
+    else
+      pass "port 3000 is loopback only"
+    fi
+
+    if curl -fsS --max-time 5 http://127.0.0.1:9090/-/ready >/dev/null 2>&1; then
+      pass "prometheus /-/ready"
+    else
+      fail "prometheus /-/ready"
+    fi
+    if curl -fsS --max-time 5 http://127.0.0.1:9093/-/ready >/dev/null 2>&1; then
+      pass "alertmanager /-/ready"
+    else
+      fail "alertmanager /-/ready"
+    fi
+    if health="$(curl -fsS --max-time 5 http://127.0.0.1:3000/api/health 2>/dev/null)" \
+      && printf '%s' "$health" | grep -Eq '"database"[[:space:]]*:[[:space:]]*"ok"'; then
+      pass "grafana database is ok"
+    else
+      fail "grafana /api/health database is not ok"
+    fi
   fi
 
   if query="$(curl -fsS --max-time 5 --get --data-urlencode 'query=up{job="openward"}' http://127.0.0.1:9090/api/v1/query 2>/dev/null)"; then
