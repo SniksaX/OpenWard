@@ -20,6 +20,7 @@ type Peer struct {
 	Name          string
 	IP            string
 	Zone          types.NetworkRole
+	Endpoint      string
 	LastHandshake int64
 	RX            uint64
 	TX            uint64
@@ -67,6 +68,7 @@ func (c Collector) Snapshot() (Snapshot, error) {
 			Zone: peer.NetworkRole,
 		}
 		if stat, ok := byKey[peer.PublicKey]; ok {
+			row.Endpoint = stat.Endpoint
 			row.LastHandshake = stat.LastHandshake
 			row.RX = stat.TransferRX
 			row.TX = stat.TransferTX
