@@ -1,0 +1,27 @@
+name: observability
+
+on:
+  pull_request:
+    paths:
+      - observability/**
+      - docker-compose.observability.yml
+      - scripts/check-observability.sh
+      - .github/workflows/observability.yml
+  push:
+    branches: [main]
+    paths:
+      - observability/**
+      - docker-compose.observability.yml
+      - scripts/check-observability.sh
+      - .github/workflows/observability.yml
+
+permissions:
+  contents: read
+
+jobs:
+  observability:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check observability stack
+        run: ./scripts/check-observability.sh
