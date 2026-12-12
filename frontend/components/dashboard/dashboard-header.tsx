@@ -1,6 +1,7 @@
 'use client'
 
 import { Clock, Database, LogOut } from 'lucide-react'
+import { ObservabilityLinks } from './observability-links'
 import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
@@ -40,8 +41,9 @@ export function DashboardHeader() {
         </span>
       </div>
 
-      {/* Right - Clock and logout */}
+      {/* Right - Tools, clock and logout */}
       <div className="flex items-center gap-6">
+        <ObservabilityLinks />
         <div className="flex items-center gap-2">
           <Database className="w-3.5 h-3.5 text-muted-foreground" />
           <span className="text-xs uppercase tracking-widest text-muted-foreground">
