@@ -51,13 +51,13 @@ func (c *endpointChangeCollector) Describe(ch chan<- *prometheus.Desc) {
 
 // Collect implements prometheus.Collector.
 func (c *endpointChangeCollector) Collect(ch chan<- prometheus.Metric) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	snapshot, err := c.collector.Snapshot()
 	if err != nil {
 		return
 	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
 
 	active := make(map[string]bool, len(snapshot.Peers))
 	for _, peer := range snapshot.Peers {
