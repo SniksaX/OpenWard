@@ -1,6 +1,7 @@
 package routers
 
 import (
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -43,7 +44,14 @@ func (api *TypeRouter) RegisterRouter() {
 	metricsHandler := api.Metrics.Handler()
 	instrument := api.Metrics.Wrap
 
-	api.RouterMux.HandleFunc("GET /metrics", middlewares.RequireAdminIP(metricsHandler.ServeHTTP))
+	metricsRoute := middlewares.RequireAdminIP(metricsHandler.ServeHTTP)
+	rawMetricsToken := os.Getenv("METRICS_TOKEN")
+	if token := middlewares.MetricsToken(rawMetricsToken); token != "" {
+		metricsRoute = middlewares.MetricsAuth(token, metricsHandler.ServeHTTP)
+	} else if rawMetricsToken != "" {
+		log.Printf("METRICS_TOKEN is shorter than %d characters; /metrics stays admin-IP only", middlewares.MetricsTokenMinLength)
+	}
+	api.RouterMux.HandleFunc("GET /metrics", metricsRoute)
 	api.RouterMux.HandleFunc("GET /api/healthCheck", instrument("/api/healthCheck", controllers.HealthCheck))
 	api.RouterMux.HandleFunc("GET /api/peers/{publicKey}/config", instrument("/api/peers/{publicKey}/config", middlewares.RequireAdminIP(middlewares.RequireAuth(middlewares.RequireRole("admin", peersController.GetPeerConfig)))))
 	api.RouterMux.HandleFunc("POST /api/createPeer", instrument("/api/createPeer", middlewares.RequireAdminIP(middlewares.RequireAuth(middlewares.RequireRole("admin", peersController.CreatePeer)))))
