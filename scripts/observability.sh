@@ -3,6 +3,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 compose_file="$root/docker-compose.observability.yml"
+vpn_override="$root/docker-compose.observability.vpn.yml"
 env_file="${OBS_ENV_FILE:-$root/observability/.env.observability}"
 
 # shellcheck source=lib/observability-bind.sh
@@ -23,23 +24,29 @@ case "$command" in
   *) usage ;;
 esac
 
-# GRAFANA_BIND: shell environment wins, then the env file, then the default.
-if [[ ${GRAFANA_BIND+x} ]]; then
-  bind="$GRAFANA_BIND"
-elif [[ -f "$env_file" ]] && grep -qE '^[[:space:]]*GRAFANA_BIND[[:space:]]*=' "$env_file"; then
-  bind="$(sed -n 's/^[[:space:]]*GRAFANA_BIND[[:space:]]*=[[:space:]]*//p' "$env_file" | tail -1)"
+# OBS_VPN_BIND: shell environment wins, then the env file, then no VPN bind.
+vpn_bind_set="false"
+if [[ ${OBS_VPN_BIND+x} ]]; then
+  bind="$OBS_VPN_BIND"
+  vpn_bind_set="true"
+elif [[ -f "$env_file" ]] && grep -qE '^[[:space:]]*OBS_VPN_BIND[[:space:]]*=' "$env_file"; then
+  bind="$(sed -n 's/^[[:space:]]*OBS_VPN_BIND[[:space:]]*=[[:space:]]*//p' "$env_file" | tail -1)"
   bind="${bind%$'\r'}"
   bind="$(printf '%s' "$bind" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/^"//; s/"$//')"
+  vpn_bind_set="true"
 else
-  bind="127.0.0.1"
+  bind=""
 fi
 
-if ! valid_grafana_bind "$bind"; then
-  echo "refusing to run: $(grafana_bind_message)" >&2
+if [[ "$vpn_bind_set" == "true" ]] && ! valid_obs_vpn_bind "$bind"; then
+  echo "refusing to run: $(obs_vpn_bind_message)" >&2
   exit 2
 fi
 
 compose_args=(-p openward-observability -f "$compose_file")
+if [[ "$vpn_bind_set" == "true" ]]; then
+  compose_args+=(-f "$vpn_override")
+fi
 if [[ -f "$env_file" ]]; then
   compose_args+=(--env-file "$env_file")
 fi
