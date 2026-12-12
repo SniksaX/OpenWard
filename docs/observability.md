@@ -64,6 +64,17 @@ docker compose -f docker-compose.observability.yml stop
 docker compose -f docker-compose.observability.yml down
 ```
 
+After starting, run the runtime check:
+
+```bash
+bash scripts/observability-init.sh --check-running
+```
+
+It prints PASS or FAIL per item and exits non-zero on any FAIL: running services,
+loopback-only listeners, Prometheus and Alertmanager readiness, the Grafana
+database, and the `up{job="openward"}` query. That last query is a WARN, not a
+FAIL, when OpenWard is down.
+
 Upgrade the images by changing `PROMETHEUS_IMAGE`, `ALERTMANAGER_IMAGE` or
 `GRAFANA_IMAGE` in the environment, then:
 
@@ -71,6 +82,17 @@ Upgrade the images by changing `PROMETHEUS_IMAGE`, `ALERTMANAGER_IMAGE` or
 docker compose -f docker-compose.observability.yml pull
 docker compose -f docker-compose.observability.yml up -d
 ```
+
+If you deployed v0.7.0 and edited `docker-compose.observability.yml` by hand,
+restore it before upgrading:
+
+```bash
+git checkout docker-compose.observability.yml
+git merge --ff-only v0.7.1
+```
+
+Re-run `./scripts/render-alertmanager.sh` after the upgrade; it now writes mode
+0644, so the manual `chmod 644` is no longer needed.
 
 Uninstall and delete the named volumes:
 
@@ -89,6 +111,19 @@ curl -fsS -X POST http://127.0.0.1:9093/api/v2/alerts -H 'Content-Type: applicat
 Expected: no output and exit 0, and an email arrives within about one minute
 (`group_wait` is 30 seconds). If it does not arrive, check the Alertmanager
 container logs with `docker logs`.
+
+After the test alert, confirm the delivery counters:
+
+```bash
+curl -s http://127.0.0.1:9093/metrics | grep -E '^alertmanager_notifications(_failed)?_total\{integration="email"'
+```
+
+Expected on a working delivery (values observed on the real server):
+
+```
+alertmanager_notifications_total{integration="email"} 1
+alertmanager_notifications_failed_total{integration="email"} 0
+```
 
 ## Grafana
 
@@ -137,6 +172,15 @@ curl -s http://127.0.0.1:9090/api/v1/targets | grep -o '"health":"up"'
 ```
 
 Expected output: `"health":"up"`.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Every container exits with `exec /bin/prometheus: operation not permitted` (same for alertmanager and grafana) | v0.7.0 set `no-new-privileges`, which made container exec fail on the target host (Docker 29.10.0, kernel 7.0.0-31-generic; the cause was not determined). v0.7.1 removes it. If you edited the Compose file, run `git checkout docker-compose.observability.yml` before `git merge --ff-only v0.7.1`. |
+| Alertmanager restarts with `open /etc/alertmanager/alertmanager.yml: permission denied` | The v0.7.0 renderer wrote the file mode 0600. Re-run `./scripts/render-alertmanager.sh`; it now writes 0644. A manual `chmod 644` is no longer needed. |
+| `observability-init.sh --check` prints OK but nothing is running | That check is pre-start only. After starting the stack, run `bash scripts/observability-init.sh --check-running`. |
+| A stack port is already in use | Stop the existing stack or process before starting another. `scripts/smoke-observability.sh` refuses to run when 3000, 9090, 9093 or 9094 is listening. |
 
 ## Security notes
 
