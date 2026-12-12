@@ -39,8 +39,14 @@ func New(collector stats.Collector) *Metrics {
 		Help:    "Duration of instrumented HTTP requests in seconds.",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"route", "method", "code"})
-	registry.MustRegister(peerMetrics, httpDuration)
+	endpointChanges := newEndpointChangeCollector(collector)
+	registry.MustRegister(peerMetrics, httpDuration, endpointChanges)
 	return &Metrics{registry: registry, httpDuration: httpDuration, peerMetrics: peerMetrics}
+}
+
+// Register adds extra collectors to the private registry.
+func (m *Metrics) Register(collectors ...prometheus.Collector) {
+	m.registry.MustRegister(collectors...)
 }
 
 // Handler serves the private registry in the Prometheus text format.
