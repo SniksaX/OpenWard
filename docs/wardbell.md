@@ -142,7 +142,7 @@ The CI gate is deterministic: recorded scenario traces are replayed through dete
 
 | Release | Content |
 |---|---|
-| v0.7.0 | Firewall drop counters, endpoint change counter, optional `METRICS_TOKEN`, Docker Compose with Prometheus, Grafana and Alertmanager (email through Infomaniak), alert rules for signals 3 to 5. No AI. |
+| v0.7.0 | Firewall drop counters and an endpoint change counter; `METRICS_TOKEN` bearer auth for `/metrics` in addition to the admin-zone source check; Docker Compose stack with Prometheus, Alertmanager and Grafana on host networking with loopback-only listeners; alert rules for all five signals with thresholds still placeholders. Rules are matched by source and destination range, so `wg0.conf` generation is unchanged. No AI. |
 | v0.8.0 | Fault-injection scripts, recorded traces, deterministic CI gate, detectors and scoring for all five signals. |
 | Later | AI verifier in shadow mode, evaluation of the three systems, fine-tuning if needed. |
 
