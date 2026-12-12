@@ -7,6 +7,8 @@ import (
 	"log"
 	"net/http"
 	"openward/src/db"
+	"openward/src/firewall"
+	"openward/src/hostcmd"
 	"openward/src/mcpserver"
 	"openward/src/middlewares"
 	"openward/src/routers"
@@ -49,6 +51,7 @@ func main() {
 
 	router := routers.CreateRouter(myDB)
 	router.RegisterRouter()
+	router.Metrics.Register(firewall.NewCollector(hostcmd.ExecRunner{}))
 	startMCP(myDB)
 
 	srv := newHTTPServer(middlewares.CORS(router.RouterMux))
