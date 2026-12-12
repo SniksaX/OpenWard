@@ -3,6 +3,10 @@
 # Every service uses host networking and binds 127.0.0.1 explicitly. Docker
 # ignores `ports:` under network_mode: host, so the listen address inside each
 # service is the only exposure control.
+#
+# Security note: no-new-privileges is intentionally not set. On the target host
+# (Docker 29.10.0, kernel 7.0.0-31-generic) it made every container fail to exec
+# with "operation not permitted". The cause was not determined.
 name: openward-observability
 
 services:
@@ -11,8 +15,6 @@ services:
     network_mode: host
     restart: unless-stopped
     user: "65534:65534"
-    security_opt:
-      - no-new-privileges:true
     cap_drop:
       - ALL
     # Initial guess; adjust from measured usage.
@@ -35,8 +37,6 @@ services:
     network_mode: host
     restart: unless-stopped
     user: "65534:65534"
-    security_opt:
-      - no-new-privileges:true
     cap_drop:
       - ALL
     # Initial guess; adjust from measured usage.
@@ -48,7 +48,7 @@ services:
       # Empty cluster address disables the 9094 cluster listener.
       - --cluster.listen-address=
     volumes:
-      - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ${ALERTMANAGER_CONFIG:-./observability/alertmanager/alertmanager.yml}:/etc/alertmanager/alertmanager.yml:ro
       - ${OBS_SECRETS_DIR:-./observability/secrets}/smtp_password:/etc/alertmanager/secrets/smtp_password:ro
       - alertmanager-data:/alertmanager
 
@@ -57,8 +57,6 @@ services:
     network_mode: host
     restart: unless-stopped
     user: "472:472"
-    security_opt:
-      - no-new-privileges:true
     cap_drop:
       - ALL
     # Initial guess; adjust from measured usage.
