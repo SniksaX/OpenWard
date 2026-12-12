@@ -1,0 +1,234 @@
+rule_files:
+  - ../rules/openward.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'openward_firewall_drops_total{rule="server_to_admin",signal="mirror"}'
+        values: '0+10x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OpenWardMirrorViolation
+        exp_alerts:
+          - exp_labels:
+              rule: server_to_admin
+              severity: critical
+              signal: mirror
+            exp_annotations:
+              summary: "Mirror violation drop increase"
+              description: "Firewall drops for a mirror rule increased in the last 5 minutes. A legitimate server never initiates a connection toward a user device."
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_firewall_drops_total{rule="server_to_admin",signal="mirror"}'
+        values: '0+0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OpenWardMirrorViolation
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_firewall_drops_total{rule="employee_to_servers",signal="lateral"}'
+        values: '0+3x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OpenWardLateralAttempts
+        exp_alerts:
+          - exp_labels:
+              rule: employee_to_servers
+              severity: warning
+              signal: lateral
+            exp_annotations:
+              summary: "Lateral attempt drops above threshold"
+              description: "Summed lateral drop increases for one rule exceeded the placeholder threshold over 10 minutes."
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_firewall_drops_total{rule="employee_to_servers",signal="lateral"}'
+        values: '0+1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OpenWardLateralAttempts
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_peer_endpoint_changes_total{peer="alpha",zone="admin"}'
+        values: '0+1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OpenWardNewEndpoint
+        exp_alerts:
+          - exp_labels:
+              peer: alpha
+              zone: admin
+              severity: warning
+              signal: endpoint
+            exp_annotations:
+              summary: "Peer endpoint changed"
+              description: "A peer handshaked from a new endpoint in the last 10 minutes. Possible stolen key."
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_peer_endpoint_changes_total{peer="alpha",zone="admin"}'
+        values: '0+0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OpenWardNewEndpoint
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_peer_receive_bytes_total{peer="p1",ip="10.200.200.2",zone="admin"}'
+        values: '0+600x60 36600+63000000x60'
+      - series: 'openward_peer_transmit_bytes_total{peer="p1",ip="10.200.200.2",zone="admin"}'
+        values: '0+0x120'
+    alert_rule_test:
+      - eval_time: 66m
+        alertname: OpenWardTrafficSpike
+        exp_alerts:
+          - exp_labels:
+              peer: p1
+              severity: warning
+              signal: spike
+            exp_annotations:
+              summary: "Peer traffic spike"
+              description: "A peer's receive and transmit rate is above five times its own one hour average and above the floor."
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_peer_receive_bytes_total{peer="p1",ip="10.200.200.2",zone="admin"}'
+        values: '0+600x60 36600+50000000x60'
+      - series: 'openward_peer_transmit_bytes_total{peer="p1",ip="10.200.200.2",zone="admin"}'
+        values: '0+0x120'
+    alert_rule_test:
+      - eval_time: 66m
+        alertname: OpenWardTrafficSpike
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="openward"}'
+        values: '0x5'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: OpenWardScrapeDown
+        exp_alerts:
+          - exp_labels:
+              job: openward
+              severity: critical
+              signal: down
+            exp_annotations:
+              summary: "OpenWard metrics scrape is down"
+              description: "Prometheus cannot scrape the OpenWard target."
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="openward"}'
+        values: '1x5'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: OpenWardScrapeDown
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_wireguard_scrape_success'
+        values: '0x5'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: OpenWardWireGuardScrapeFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              signal: down
+            exp_annotations:
+              summary: "WireGuard scrape is failing"
+              description: "OpenWard reports that live WireGuard stats could not be read."
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_wireguard_scrape_success'
+        values: '1x5'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: OpenWardWireGuardScrapeFailing
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_firewall_scrape_success'
+        values: '0x8'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: OpenWardFirewallScrapeFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              signal: down
+            exp_annotations:
+              summary: "Firewall scrape is failing"
+              description: "OpenWard reports that the firewall counters could not be read."
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_firewall_scrape_success'
+        values: '1x8'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: OpenWardFirewallScrapeFailing
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_firewall_rules_matched'
+        values: '6x8'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: OpenWardFirewallRulesDrift
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              signal: down
+            exp_annotations:
+              summary: "Firewall rule matching drifted"
+              description: "The number of matched OpenWard firewall rules is not seven. The ruleset or the iptables-save format changed and signals 1 and 2 are blind."
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_firewall_rules_matched'
+        values: '7x8'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: OpenWardFirewallRulesDrift
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_peer_last_handshake_age_seconds{peer="srv1",ip="10.200.200.16",zone="hidden_server"}'
+        values: '1000x8'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: OpenWardServerPeerSilent
+        exp_alerts:
+          - exp_labels:
+              peer: srv1
+              ip: 10.200.200.16
+              zone: hidden_server
+              severity: warning
+              signal: down
+            exp_annotations:
+              summary: "Server peer has been silent"
+              description: "A peer in a server zone has not handshaked for more than 15 minutes. Only valid if those peers use PersistentKeepalive; verify on the server before trusting it."
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_peer_last_handshake_age_seconds{peer="srv1",ip="10.200.200.16",zone="hidden_server"}'
+        values: '100x8'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: OpenWardServerPeerSilent
+        exp_alerts: []
