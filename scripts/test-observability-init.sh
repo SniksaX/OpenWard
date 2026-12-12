@@ -69,20 +69,20 @@ chmod 644 "$rendered"
 
 check_bind() {
   local bind="$1"
-  GRAFANA_BIND="$bind" OBS_SKIP_CHOWN=1 OBS_SECRETS_DIR="$secrets" OBS_RENDERED_CONFIG="$rendered" bash "$script" --check
+  OBS_VPN_BIND="$bind" OBS_SKIP_CHOWN=1 OBS_SECRETS_DIR="$secrets" OBS_RENDERED_CONFIG="$rendered" bash "$script" --check
 }
 
 for bind in 127.0.0.1 127.0.0.2 10.200.200.1; do
   if ! check_bind "$bind" >"$temporary/bind_ok" 2>&1; then
-    fail "check mode rejected accepted GRAFANA_BIND=$bind: $(cat "$temporary/bind_ok")"
+    fail "check mode rejected accepted OBS_VPN_BIND=$bind: $(cat "$temporary/bind_ok")"
   fi
 done
 
 for bind in "" 0.0.0.0 "::" 10.200.200.2 192.168.1.5 example.com; do
   if check_bind "$bind" >"$temporary/bind_bad" 2>&1; then
-    fail "check mode accepted invalid GRAFANA_BIND=$bind"
+    fail "check mode accepted invalid OBS_VPN_BIND=$bind"
   fi
-  grep -q "GRAFANA_BIND" "$temporary/bind_bad" || fail "missing GRAFANA_BIND message for $bind"
+  grep -q "OBS_VPN_BIND" "$temporary/bind_bad" || fail "missing OBS_VPN_BIND message for $bind"
 done
 
 echo "observability-init tests passed"
