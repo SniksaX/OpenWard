@@ -71,13 +71,14 @@ bash scripts/observability-init.sh --check-running
 ```
 
 It prints PASS or FAIL per item and exits non-zero on any FAIL: running services,
-listeners on their expected addresses (Grafana on the configured `GRAFANA_BIND`,
-Prometheus and Alertmanager on `127.0.0.1`), Prometheus and Alertmanager
-readiness, the Grafana database, and the `up{job="openward"}` query. That last
-query is a WARN, not a FAIL, when OpenWard is down.
+listeners on their expected addresses (`127.0.0.1` by default, plus the
+`OBS_VPN_BIND` address when it is set), Prometheus and Alertmanager readiness,
+the Grafana database, and the `up{job="openward"}` query. That last query is a
+WARN, not a FAIL, when OpenWard is down.
 
 `scripts/observability.sh` is a thin wrapper around Compose. It reads the
-observability env file without sourcing it, validates `GRAFANA_BIND`, and runs
+observability env file without sourcing it, validates `OBS_VPN_BIND`, adds the
+VPN override file when that variable is set, and runs
 `docker compose -p openward-observability -f docker-compose.observability.yml`
 with `--env-file observability/.env.observability` when that file exists.
 
@@ -106,23 +107,26 @@ Uninstall and delete the named volumes:
 docker compose -f docker-compose.observability.yml down -v
 ```
 
-## Reach Grafana over the VPN
+## Reach the dashboards over the VPN
 
-By default Grafana binds `127.0.0.1` only. To open it on the VPN gateway address
+By default all three UIs bind `127.0.0.1` only. To expose Grafana (port 3000),
+Prometheus (port 9090) and Alertmanager (port 9093) on the VPN gateway address
 for admin peers, opt in explicitly.
 
-1. Set the bind address in `observability/.env.observability`:
+1. Set the bind in `observability/.env.observability`:
 
 ```bash
-GRAFANA_BIND=10.200.200.1
+OBS_VPN_BIND=10.200.200.1
 ```
 
-2. Add the firewall rule. This is the only ufw rule this guide adds for the
-   Grafana VPN bind. Check `sudo ufw status numbered` first and adjust the
+2. Add the firewall rules. This is the only place in this guide with ufw rules
+   for the three UIs. Check `sudo ufw status numbered` first and adjust the
    source range if your admin range differs.
 
 ```bash
 sudo ufw allow in on wg0 from 10.200.200.0/28 to 10.200.200.1 port 3000 proto tcp
+sudo ufw allow in on wg0 from 10.200.200.0/28 to 10.200.200.1 port 9090 proto tcp
+sudo ufw allow in on wg0 from 10.200.200.0/28 to 10.200.200.1 port 9093 proto tcp
 ```
 
 3. Restart the stack with the wrapper and check it:
@@ -133,18 +137,27 @@ scripts/observability.sh ps
 bash scripts/observability-init.sh --check-running
 ```
 
-Then open `http://10.200.200.1:3000` from an admin peer connected to the VPN.
+Then open `http://10.200.200.1:3000`, `http://10.200.200.1:9090` and
+`http://10.200.200.1:9093` from an admin peer connected to the VPN.
 
-What this exposes: the Grafana login page on the VPN address, reachable from the
-admin range only if the ufw rule is scoped that way. Without the rule the ufw
-default policy decides. Guests and other zones can still reach the gateway
-itself, so the ufw source scope is the control, not the bind address.
+Host networking: Docker does not publish these ports, they are process sockets on
+the host, so the ufw INPUT rules above apply. Prometheus and Alertmanager have no
+login; only the admin-range ufw rule protects them, and anyone who can reach
+Alertmanager can create silences. Grafana has its own login. Guests and other
+zones are not blocked by the bind address, only by the ufw source scope. From a
+single admin peer you cannot verify that guests or other zones are blocked; that
+needs a peer in another zone.
 
-Boot order: `wg0` may not exist when Docker starts Grafana. The bind then fails
-with `cannot assign requested address` and `restart: unless-stopped` retries
-until `wg0` is up. Optionally make Docker wait for WireGuard with a systemd
-drop-in. This is text only and no script applies it; check the interface and
-unit name on the host first.
+Boot order: if `wg0` is not up when Docker starts the containers, the bind to
+`10.200.200.1` fails and the process exits. `restart: unless-stopped` retries
+until `wg0` exists. During that time Prometheus and Alertmanager do not run, so
+no alert email is sent.
+
+Optional mitigations, text only and applied by no script. Verify them on the host
+first.
+
+a. Make Docker wait for WireGuard with a systemd drop-in (check the interface and
+   unit name):
 
 ```ini
 # /etc/systemd/system/docker.service.d/after-wg.conf
@@ -152,8 +165,15 @@ unit name on the host first.
 After=wg-quick@<interface>.service
 ```
 
-From a single admin peer you cannot verify that guests or other zones are
-blocked. That needs a peer in another zone.
+b. Allow binding before the address exists with the host-wide kernel setting
+   `net.ipv4.ip_nonlocal_bind=1` in a file under `/etc/sysctl.d/`. This lets any
+   process bind addresses that are not assigned to the host, so it is the
+   owner's decision:
+
+```ini
+# /etc/sysctl.d/90-openward-nonlocal-bind.conf
+net.ipv4.ip_nonlocal_bind=1
+```
 
 ## Test email delivery
 
@@ -213,15 +233,16 @@ openward_firewall_rules_matched 7
 openward_firewall_scrape_success 1
 ```
 
-With the default `GRAFANA_BIND=127.0.0.1`, only loopback listeners:
+With the default (no `OBS_VPN_BIND`), only loopback listeners:
 
 ```bash
 ss -ltn | grep -E ':(3000|9090|9093|9094)\b'
 ```
 
 Every line must start with `127.0.0.1`, and there must be no `9094` line (the
-Alertmanager cluster listener is disabled). With `GRAFANA_BIND=10.200.200.1`,
-the port 3000 listener is on `10.200.200.1`; ports 9090 and 9093 stay loopback.
+Alertmanager cluster listener is disabled). With `OBS_VPN_BIND=10.200.200.1`,
+Grafana is on `10.200.200.1:3000`, and Prometheus and Alertmanager listen on both
+`127.0.0.1` and `10.200.200.1` for ports 9090 and 9093.
 
 Prometheus target up:
 
@@ -239,14 +260,14 @@ Expected output: `"health":"up"`.
 | Alertmanager restarts with `open /etc/alertmanager/alertmanager.yml: permission denied` | The v0.7.0 renderer wrote the file mode 0600. Re-run `./scripts/render-alertmanager.sh`; it now writes 0644. A manual `chmod 644` is no longer needed. |
 | `observability-init.sh --check` prints OK but nothing is running | That check is pre-start only. After starting the stack, run `bash scripts/observability-init.sh --check-running`. |
 | A stack port is already in use | Stop the existing stack or process before starting another. `scripts/smoke-observability.sh` refuses to run when 3000, 9090, 9093 or 9094 is listening. |
-| Grafana restarts with `cannot assign requested address` | `wg0` was not up when Grafana started. The bind retries until it exists; see Reach Grafana over the VPN for the optional boot-order drop-in. |
+| Prometheus, Alertmanager or Grafana restarts with `cannot assign requested address` | `wg0` was not up when the container started. The bind retries until it exists; see Reach the dashboards over the VPN for the optional boot-order drop-in. |
 
 ## Security notes
 
-- Every listener binds `127.0.0.1` by default; Grafana can bind `10.200.200.1`
-  only through the documented `GRAFANA_BIND` opt-in and its ufw rule. Use an SSH
-  tunnel for the default Grafana access. Do not publish these ports on the public
-  IP.
+- Every listener binds `127.0.0.1` by default; the three UIs can bind
+  `10.200.200.1` only through the documented `OBS_VPN_BIND` opt-in and its ufw
+  rules. Use SSH tunnels for the default access. Do not publish these ports on
+  the public IP.
 - The secrets directory is root-owned and mode `0700`. Each secret is
   bind-mounted as a single file and owned by its container user with mode
   `0400`, so a container can read only its own file. The repository only
