@@ -1,0 +1,32 @@
+# Opt-in VPN bind for the three observability UIs. The wrapper adds this file
+# only when OBS_VPN_BIND is set and valid:
+#   scripts/observability.sh up
+#
+# Compose replaces the whole command list, so each command is restated in full.
+# Prometheus and Alertmanager also keep their loopback listener for the local
+# scraper and for Grafana. Grafana takes a single address.
+services:
+  prometheus:
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.listen-address=127.0.0.1:9090
+      - --web.listen-address=${OBS_VPN_BIND}:9090
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=2GB
+      - --web.external-url=http://${OBS_VPN_BIND}:9090
+
+  alertmanager:
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.listen-address=127.0.0.1:9093
+      - --web.listen-address=${OBS_VPN_BIND}:9093
+      # Empty cluster address disables the 9094 cluster listener.
+      - --cluster.listen-address=
+      - --web.external-url=http://${OBS_VPN_BIND}:9093
+
+  grafana:
+    environment:
+      GF_SERVER_HTTP_ADDR: ${OBS_VPN_BIND}
+      GF_SERVER_ROOT_URL: http://${OBS_VPN_BIND}:3000/
