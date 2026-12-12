@@ -1,0 +1,111 @@
+groups:
+  - name: openward
+    rules:
+      - alert: OpenWardMirrorViolation
+        expr: increase(openward_firewall_drops_total{signal="mirror"}[5m]) > 0
+        labels:
+          severity: critical
+          signal: mirror
+        annotations:
+          summary: "Mirror violation drop increase"
+          description: "Firewall drops for a mirror rule increased in the last 5 minutes. A legitimate server never initiates a connection toward a user device."
+
+      - alert: OpenWardLateralAttempts
+        # placeholder, calibrate from recorded traces in v0.8.0
+        expr: sum by (rule) (increase(openward_firewall_drops_total{signal="lateral"}[10m])) > 10
+        labels:
+          severity: warning
+          signal: lateral
+        annotations:
+          summary: "Lateral attempt drops above threshold"
+          description: "Summed lateral drop increases for one rule exceeded the placeholder threshold over 10 minutes."
+
+      - alert: OpenWardNewEndpoint
+        expr: increase(openward_peer_endpoint_changes_total[10m]) > 0
+        labels:
+          severity: warning
+          signal: endpoint
+        annotations:
+          summary: "Peer endpoint changed"
+          description: "A peer handshaked from a new endpoint in the last 10 minutes. Possible stolen key."
+
+      - alert: OpenWardTrafficSpike
+        # placeholder, calibrate from recorded traces in v0.8.0
+        expr: |
+          (
+            sum by (peer) (
+              rate(openward_peer_receive_bytes_total[5m])
+              + rate(openward_peer_transmit_bytes_total[5m])
+            )
+            >
+            5 * avg_over_time(
+              sum by (peer) (
+                rate(openward_peer_receive_bytes_total[1h])
+                + rate(openward_peer_transmit_bytes_total[1h])
+              )[1h:5m]
+            )
+          )
+          and
+          (
+            sum by (peer) (
+              rate(openward_peer_receive_bytes_total[5m])
+              + rate(openward_peer_transmit_bytes_total[5m])
+            ) > 1048576
+          )
+        labels:
+          severity: warning
+          signal: spike
+        annotations:
+          summary: "Peer traffic spike"
+          description: "A peer's receive and transmit rate is above five times its own one hour average and above the floor."
+
+      - alert: OpenWardScrapeDown
+        expr: up{job="openward"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          signal: down
+        annotations:
+          summary: "OpenWard metrics scrape is down"
+          description: "Prometheus cannot scrape the OpenWard target."
+
+      - alert: OpenWardWireGuardScrapeFailing
+        expr: openward_wireguard_scrape_success == 0
+        for: 2m
+        labels:
+          severity: warning
+          signal: down
+        annotations:
+          summary: "WireGuard scrape is failing"
+          description: "OpenWard reports that live WireGuard stats could not be read."
+
+      - alert: OpenWardFirewallScrapeFailing
+        expr: openward_firewall_scrape_success == 0
+        for: 5m
+        labels:
+          severity: warning
+          signal: down
+        annotations:
+          summary: "Firewall scrape is failing"
+          description: "OpenWard reports that the firewall counters could not be read."
+
+      - alert: OpenWardFirewallRulesDrift
+        expr: openward_firewall_rules_matched != 7
+        for: 5m
+        labels:
+          severity: critical
+          signal: down
+        annotations:
+          summary: "Firewall rule matching drifted"
+          description: "The number of matched OpenWard firewall rules is not seven. The ruleset or the iptables-save format changed and signals 1 and 2 are blind."
+
+      - alert: OpenWardServerPeerSilent
+        # placeholder, calibrate from recorded traces in v0.8.0
+        expr: openward_peer_last_handshake_age_seconds{zone=~"hidden_server|shared_server"} > 900
+        for: 5m
+        labels:
+          severity: warning
+          signal: down
+        annotations:
+          summary: "Server peer has been silent"
+          description: "A peer in a server zone has not handshaked for more than 15 minutes. Only valid if those peers use PersistentKeepalive; verify on the server before trusting it."
