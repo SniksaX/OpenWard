@@ -30,6 +30,11 @@ The script prints the exact `sudo sh -c` command that appends `METRICS_TOKEN` to
 compose commands. Run those steps in order. Ownership changes need `sudo` when
 you are not root; `OBS_SKIP_CHOWN=1` skips them and is for tests only.
 
+`OBS_SECRETS_DIR` overrides the secrets location. It defaults to
+`observability/secrets`; set it only when the directory lives elsewhere, for
+example on an encrypted mount. The init script and the Compose file both read
+it, so use the same value for both.
+
 Fill the Alertmanager values and render the config:
 
 ```bash
