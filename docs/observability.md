@@ -79,6 +79,18 @@ Uninstall and delete the named volumes:
 docker compose -f docker-compose.observability.yml down -v
 ```
 
+## Test email delivery
+
+Send one test alert through Alertmanager and confirm an email arrives:
+
+```bash
+curl -fsS -X POST http://127.0.0.1:9093/api/v2/alerts -H 'Content-Type: application/json' -d '[{"labels":{"alertname":"OpenWardTestEmail","severity":"warning"},"annotations":{"summary":"Test alert, safe to ignore"}}]'
+```
+
+Expected: no output and exit 0, and an email arrives within about one minute
+(`group_wait` is 30 seconds). If it does not arrive, check the Alertmanager
+container logs with `docker logs`.
+
 ## Grafana
 
 Open an SSH tunnel over the VPN and browse to the loopback address:
