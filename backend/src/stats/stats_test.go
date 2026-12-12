@@ -32,7 +32,7 @@ func TestCollectorSnapshot(t *testing.T) {
 		{Name: "beta", IPAddress: "10.200.200.100", PublicKey: "pk-beta", NetworkRole: types.RoleEmployee},
 	}
 	live := []types.LivePeerStats{
-		{PublicKey: "pk-alpha", LastHandshake: 1700000000, TransferRX: 11, TransferTX: 22},
+		{PublicKey: "pk-alpha", Endpoint: "203.0.113.7:51820", LastHandshake: 1700000000, TransferRX: 11, TransferTX: 22},
 	}
 
 	tests := []struct {
@@ -50,7 +50,7 @@ func TestCollectorSnapshot(t *testing.T) {
 			peers: peers,
 			live:  live,
 			wantPeers: []Peer{
-				{Name: "alpha", IP: "10.200.200.2", Zone: types.RoleAdmin, LastHandshake: 1700000000, RX: 11, TX: 22},
+				{Name: "alpha", IP: "10.200.200.2", Zone: types.RoleAdmin, Endpoint: "203.0.113.7:51820", LastHandshake: 1700000000, RX: 11, TX: 22},
 				{Name: "beta", IP: "10.200.200.100", Zone: types.RoleEmployee},
 			},
 			wantLiveOK: true,
@@ -102,7 +102,7 @@ func TestCollectorSnapshot(t *testing.T) {
 
 func TestPeerSnapshotHasNoSensitiveFields(t *testing.T) {
 	peerType := reflect.TypeOf(Peer{})
-	wantFields := []string{"Name", "IP", "Zone", "LastHandshake", "RX", "TX"}
+	wantFields := []string{"Name", "IP", "Zone", "Endpoint", "LastHandshake", "RX", "TX"}
 	if peerType.NumField() != len(wantFields) {
 		t.Fatalf("Peer has %d fields, want %d", peerType.NumField(), len(wantFields))
 	}
