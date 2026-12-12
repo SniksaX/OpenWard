@@ -17,15 +17,9 @@
 
 ## What's new in v0.7.2
 
-- Optional `GRAFANA_BIND=10.200.200.1` lets admin VPN peers open Grafana on the gateway address; the default stays loopback-only.
-- New `scripts/observability.sh` wrapper validates the bind and reuses the observability env file.
-- The OpenWard binary is unchanged from v0.7.1.
-
-## What's new in v0.7.1
-
-- Fixed the observability stack failing to start on hosts where `no-new-privileges` breaks container exec.
-- The rendered Alertmanager config is now readable by the container user, and a runtime smoke test plus `--check-running` catch these problems.
-- The OpenWard binary is unchanged from v0.7.0.
+- Optional `OBS_VPN_BIND=10.200.200.1` exposes Grafana, Prometheus and Alertmanager over the VPN; the default stays loopback-only.
+- Admin-only buttons in the dashboard header open the three observability UIs.
+- The OpenWard binary and embedded dashboard change in this release, so deploying 0.7.2 includes the new binary.
 
 ## What's new in v0.7.0
 
