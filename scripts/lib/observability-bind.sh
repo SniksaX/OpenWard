@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Shared rule for GRAFANA_BIND: exactly 10.200.200.1, or an IPv4 address in
+# Shared rule for OBS_VPN_BIND: exactly 10.200.200.1, or an IPv4 address in
 # 127.0.0.0/8. Never empty, never a wildcard, never a hostname, never a public
 # or other zone address. It mirrors the MCP_ADDR rule: an explicit address only.
 
-valid_grafana_bind() {
+valid_obs_vpn_bind() {
   local bind="${1:-}"
   if [[ "$bind" == "10.200.200.1" ]]; then
     return 0
@@ -20,6 +20,6 @@ valid_grafana_bind() {
   return 0
 }
 
-grafana_bind_message() {
-  printf '%s' "GRAFANA_BIND must be 10.200.200.1 or an address in 127.0.0.0/8 (never empty, 0.0.0.0, ::, a hostname or another address)"
+obs_vpn_bind_message() {
+  printf '%s' "OBS_VPN_BIND must be 10.200.200.1 or an address in 127.0.0.0/8 (never empty, 0.0.0.0, ::, a hostname or another address)"
 }
