@@ -56,6 +56,8 @@ run_step "alertmanager render tests" bash "$root/scripts/test-render-alertmanage
 
 run_step "observability wrapper tests" bash "$root/scripts/test-observability-wrapper.sh"
 
+run_step "observability running checks tests" bash "$root/scripts/test-observability-check-running.sh"
+
 run_step "prometheus config" docker run --rm --network none \
   --entrypoint promtool \
   -v "$root/observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
@@ -86,7 +88,10 @@ run_step "alertmanager check-config" docker run --rm --network none \
   -v "$temporary/smtp_password:/etc/alertmanager/secrets/smtp_password:ro" \
   "$alertmanager_image" check-config /etc/alertmanager/alertmanager.yml
 
-run_step "compose config" env OBS_SECRETS_DIR="$temporary" \
+run_step "compose config (loopback)" env OBS_SECRETS_DIR="$temporary" \
   docker compose -f docker-compose.observability.yml config --quiet
+
+run_step "compose config (VPN override)" env OBS_SECRETS_DIR="$temporary" OBS_VPN_BIND=10.200.200.1 \
+  docker compose -f docker-compose.observability.yml -f docker-compose.observability.vpn.yml config --quiet
 
 echo "observability checks passed"
