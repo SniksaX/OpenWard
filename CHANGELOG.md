@@ -2,6 +2,22 @@
 
 All notable changes to OpenWard are documented in this file.
 
+## 0.7.1 - 2026-12-12
+
+### Fixed
+
+- The observability stack failed to start on hosts where `no-new-privileges` prevents container exec; the Compose stack no longer sets it.
+- The rendered Alertmanager configuration was unreadable by the container user; `render-alertmanager.sh` now writes mode 0644.
+- `observability-init.sh --check` could print OK with nothing running; it now states that it is a pre-start check, and the new `--check-running` verifies the running stack.
+
+### Added
+
+- A runtime observability smoke test in CI and the `ALERTMANAGER_CONFIG` override for the Alertmanager config bind.
+
+### Changed
+
+- The OpenWard binary is unchanged from 0.7.0.
+
 ## 0.7.0 - 2026-12-12
 
 ### Added
