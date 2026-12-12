@@ -7,16 +7,25 @@ case "$secrets_dir" in
   /*) ;;
   *) secrets_dir="$root/$secrets_dir" ;;
 esac
+rendered_config="${OBS_RENDERED_CONFIG:-$root/observability/alertmanager/alertmanager.yml}"
 skip_chown="${OBS_SKIP_CHOWN:-0}"
 euid="$(id -u)"
 
-check_mode="false"
-if [[ ${1:-} == "--check" ]]; then
-  check_mode="true"
-elif [[ $# -gt 0 ]]; then
-  echo "usage: $0 [--check]" >&2
+usage() {
+  echo "usage: $0 [--check|--check-running]" >&2
   exit 2
+}
+
+mode="init"
+if [[ $# -gt 1 ]]; then
+  usage
 fi
+case "${1:-}" in
+  "") ;;
+  --check) mode="check" ;;
+  --check-running) mode="check-running" ;;
+  *) usage ;;
+esac
 
 require() {
   command -v "$1" >/dev/null 2>&1 || {
@@ -59,9 +68,14 @@ stat_field() {
   fi
 }
 
+listener_lines() {
+  local port="$1"
+  ss -ltn 2>/dev/null | grep -E "[:.]$port([[:space:]]|$)" || true
+}
+
 umask 077
 
-if [[ "$check_mode" == "true" ]]; then
+if [[ "$mode" == "check" ]]; then
   problems=0
   for name in metrics_token grafana_admin_password smtp_password; do
     path="$secrets_dir/$name"
@@ -70,9 +84,9 @@ if [[ "$check_mode" == "true" ]]; then
       problems=1
       continue
     fi
-    mode="$(stat_field "$path" a)"
-    if [[ "$mode" != "400" ]]; then
-      echo "problem: $path mode is $mode, want 400" >&2
+    mode_bits="$(stat_field "$path" a)"
+    if [[ "$mode_bits" != "400" ]]; then
+      echo "problem: $path mode is $mode_bits, want 400" >&2
       problems=1
     fi
     if [[ "$skip_chown" != "1" ]]; then
@@ -96,12 +110,20 @@ if [[ "$check_mode" == "true" ]]; then
     fi
   fi
 
+  if path_exists "$rendered_config"; then
+    mode_bits="$(stat_field "$rendered_config" a)"
+    if ((0$mode_bits & 004)); then
+      :
+    else
+      echo "problem: $rendered_config mode is $mode_bits, not world-readable; the container user cannot read it. Re-run ./scripts/render-alertmanager.sh" >&2
+      problems=1
+    fi
+  else
+    echo "note: $rendered_config is not rendered yet; run ./scripts/render-alertmanager.sh before starting the stack" >&2
+  fi
+
   if command -v ss >/dev/null 2>&1; then
-    listeners="$(ss -ltn 2>/dev/null || true)"
     for port in 3000 9090 9093 9094; do
-      if [[ -z "$listeners" ]]; then
-        break
-      fi
       while IFS= read -r line; do
         [[ -z "$line" ]] && continue
         if [[ "$port" == "9094" ]]; then
@@ -113,7 +135,7 @@ if [[ "$check_mode" == "true" ]]; then
           echo "problem: port $port is not loopback only: $line" >&2
           problems=1
         fi
-      done < <(printf '%s\n' "$listeners" | grep -E "[:.]$port([[:space:]]|$)" || true)
+      done < <(listener_lines "$port")
     done
   else
     echo "problem: ss is required for the listener check" >&2
@@ -123,7 +145,99 @@ if [[ "$check_mode" == "true" ]]; then
   if ((problems != 0)); then
     exit 1
   fi
-  echo "OK"
+  echo "OK: pre-start checks passed; this does not verify that the stack is running. Use --check-running after starting the stack."
+  exit 0
+fi
+
+if [[ "$mode" == "check-running" ]]; then
+  require docker
+  require curl
+  require ss
+  problems=0
+  pass() {
+    echo "PASS: $1"
+  }
+  fail() {
+    echo "FAIL: $1" >&2
+    problems=1
+  }
+  warn() {
+    echo "WARN: $1"
+  }
+
+  running="$(docker compose -f "$root/docker-compose.observability.yml" ps --status running --services 2>/dev/null || true)"
+  for service in prometheus alertmanager grafana; do
+    if printf '%s\n' "$running" | grep -qx "$service"; then
+      pass "service $service is running"
+    else
+      fail "service $service is not running"
+    fi
+  done
+  running_sorted="$(printf '%s\n' "$running" | sed '/^$/d' | sort)"
+  expected_services="$(printf '%s\n' alertmanager grafana prometheus)"
+  if [[ "$running_sorted" == "$expected_services" ]]; then
+    pass "exactly prometheus, alertmanager and grafana are running"
+  else
+    fail "running services are not exactly prometheus, alertmanager and grafana"
+  fi
+
+  for port in 3000 9090 9093; do
+    if listener_lines "$port" | grep -qE "127\.0\.0\.1:$port([[:space:]]|$)"; then
+      pass "listener on 127.0.0.1:$port"
+    else
+      fail "no listener on 127.0.0.1:$port"
+    fi
+  done
+  if [[ -n "$(listener_lines 9094)" ]]; then
+    fail "unexpected listener on port 9094"
+  else
+    pass "no listener on port 9094"
+  fi
+  for port in 3000 9090 9093 9094; do
+    bad="$(listener_lines "$port" | grep -vE '(127\.0\.0\.1|\[::1\]):'"$port" || true)"
+    if [[ -n "$bad" ]]; then
+      fail "port $port listens outside loopback: $bad"
+    else
+      pass "port $port is loopback only"
+    fi
+  done
+
+  if curl -fsS --max-time 5 http://127.0.0.1:9090/-/ready >/dev/null 2>&1; then
+    pass "prometheus /-/ready"
+  else
+    fail "prometheus /-/ready"
+  fi
+  if curl -fsS --max-time 5 http://127.0.0.1:9093/-/ready >/dev/null 2>&1; then
+    pass "alertmanager /-/ready"
+  else
+    fail "alertmanager /-/ready"
+  fi
+  if health="$(curl -fsS --max-time 5 http://127.0.0.1:3000/api/health 2>/dev/null)" \
+    && printf '%s' "$health" | grep -Eq '"database"[[:space:]]*:[[:space:]]*"ok"'; then
+    pass "grafana database is ok"
+  else
+    fail "grafana /api/health database is not ok"
+  fi
+
+  if query="$(curl -fsS --max-time 5 --get --data-urlencode 'query=up{job="openward"}' http://127.0.0.1:9090/api/v1/query 2>/dev/null)"; then
+    if printf '%s' "$query" | grep -q '"status":"success"'; then
+      value="$(printf '%s' "$query" | grep -oE '"value":\[[^]]*\]' | head -1 | sed 's/.*, *"//; s/".*//')"
+      case "$value" in
+        1) pass "prometheus up{job=\"openward\"} is 1" ;;
+        0) warn "prometheus up{job=\"openward\"} is 0; OpenWard may be down" ;;
+        *) fail "prometheus up{job=\"openward\"} returned an unexpected value" ;;
+      esac
+    else
+      fail "prometheus up{job=\"openward\"} query did not succeed"
+    fi
+  else
+    fail "prometheus up{job=\"openward\"} query errored"
+  fi
+
+  if ((problems != 0)); then
+    exit 1
+  fi
+  echo "OK: the observability stack is running and reachable on loopback."
   exit 0
 fi
 
