@@ -37,4 +37,8 @@ trap 'rm -f "$temporary"' EXIT
 envsubst '${SMTP_HOST_PORT} ${SMTP_FROM} ${SMTP_USER} ${ALERT_TO}' < "$template" > "$temporary"
 mv "$temporary" "$output"
 trap - EXIT
+# The rendered file holds no secret: the SMTP password is read from a separate
+# file. The container user must be able to read this file, so make it
+# world-readable instead of keeping the umask's 0600.
+chmod 0644 "$output"
 echo "rendered $output"
