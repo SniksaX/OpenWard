@@ -2,6 +2,20 @@
 
 All notable changes to OpenWard are documented in this file.
 
+## 0.7.0 - 2026-12-12
+
+### Added
+
+- Firewall drop counters per zone rule and an endpoint change counter per peer in the Prometheus metrics.
+- `METRICS_TOKEN` bearer authentication for `GET /metrics`, with the admin-IP rule unchanged as the fallback.
+- Docker Compose observability stack with Prometheus, Alertmanager and Grafana, loopback-only listeners, and file-based secrets.
+- Prometheus alert rules for the five Wardbell signals, with promtool unit tests for every alert.
+- Wardbell design document.
+
+### Changed
+
+- The MCP `firewall_rules` tool now returns an error when `iptables-save` output exceeds 32 KiB instead of truncating it.
+
 ## 0.6.0 - 2026-12-11
 
 ### Added
