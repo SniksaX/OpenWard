@@ -27,7 +27,7 @@ services:
       - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/prometheus/rules:/etc/prometheus/rules:ro
       - ./observability/prometheus/tests:/etc/prometheus/tests:ro
-      - ${OBS_SECRETS_DIR:-./observability/secrets}:/etc/prometheus/secrets:ro
+      - ${OBS_SECRETS_DIR:-./observability/secrets}/metrics_token:/etc/prometheus/secrets/metrics_token:ro
       - prometheus-data:/prometheus
 
   alertmanager:
@@ -49,7 +49,7 @@ services:
       - --cluster.listen-address=
     volumes:
       - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-      - ${OBS_SECRETS_DIR:-./observability/secrets}:/etc/alertmanager/secrets:ro
+      - ${OBS_SECRETS_DIR:-./observability/secrets}/smtp_password:/etc/alertmanager/secrets/smtp_password:ro
       - alertmanager-data:/alertmanager
 
   grafana:
@@ -74,7 +74,7 @@ services:
     volumes:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./observability/grafana/dashboards:/etc/grafana/dashboards:ro
-      - ${OBS_SECRETS_DIR:-./observability/secrets}:/etc/grafana/secrets:ro
+      - ${OBS_SECRETS_DIR:-./observability/secrets}/grafana_admin_password:/etc/grafana/secrets/grafana_admin_password:ro
       - grafana-data:/var/lib/grafana
 
 volumes:
