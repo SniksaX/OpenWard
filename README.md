@@ -15,6 +15,12 @@
 
 **[Latest release](https://github.com/SniksaX/OpenWard/releases/latest)** · [Changelog](CHANGELOG.md)
 
+## What's new in v0.7.1
+
+- Fixed the observability stack failing to start on hosts where `no-new-privileges` breaks container exec.
+- The rendered Alertmanager config is now readable by the container user, and a runtime smoke test plus `--check-running` catch these problems.
+- The OpenWard binary is unchanged from v0.7.0.
+
 ## What's new in v0.7.0
 
 - Firewall drop counters, endpoint change tracking, and a `METRICS_TOKEN` for container scrapes.
