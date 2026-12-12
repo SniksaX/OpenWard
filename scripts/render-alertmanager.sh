@@ -2,9 +2,9 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-env_file="$root/observability/.env.observability"
+env_file="${RENDER_ALERTMANAGER_ENV:-$root/observability/.env.observability}"
 template="$root/observability/alertmanager/alertmanager.yml.tmpl"
-output="$root/observability/alertmanager/alertmanager.yml"
+output="${RENDER_ALERTMANAGER_OUTPUT:-$root/observability/alertmanager/alertmanager.yml}"
 
 if ! command -v envsubst >/dev/null 2>&1; then
   echo "envsubst is required (install gettext)" >&2
