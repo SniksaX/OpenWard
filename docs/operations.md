@@ -168,6 +168,8 @@ scrape_configs:
 `/api/streamStats` is not instrumented because it is a long-lived SSE stream that
 needs the original `http.Flusher`.
 
+For the full observability stack (Prometheus, Alertmanager, Grafana and alert rules), see [observability.md](observability.md).
+
 ## MCP server
 
 OpenWard can expose a read-only MCP server over streamable HTTP so an MCP client
