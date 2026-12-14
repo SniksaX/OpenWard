@@ -1,0 +1,64 @@
+{
+  "placeholders": true,
+  "family_order": ["isolation_breach", "lateral", "identity", "data_movement", "availability", "host_stress"],
+  "weights": {
+    "isolation_breach": 35,
+    "lateral": 20,
+    "identity": 20,
+    "data_movement": 10,
+    "availability": 10,
+    "host_stress": 5
+  },
+  "families": {
+    "isolation_breach": ["mirror_drop_server_to_admin", "mirror_drop_server_to_humans"],
+    "lateral": ["lateral_drop_guest_to_all", "lateral_drop_gamer_to_internal", "lateral_drop_gamer_to_guest", "lateral_drop_employee_to_servers", "lateral_drop_employee_to_humans"],
+    "identity": ["endpoint_changes", "new_endpoint", "young_peer"],
+    "data_movement": ["rx_spike", "tx_spike"],
+    "availability": ["wireguard_scrape_failure", "firewall_scrape_failure", "always_on_peer_silent", "service_down", "config_sync_failure", "peer_db_kernel_mismatch"],
+    "host_stress": ["memory_available_low", "load_high", "disk_used_high", "conntrack_high", "fds_high"]
+  },
+  "scales": {
+    "mirror_drop_server_to_admin": 5,
+    "mirror_drop_server_to_humans": 5,
+    "lateral_drop_guest_to_all": 10,
+    "lateral_drop_gamer_to_internal": 10,
+    "lateral_drop_gamer_to_guest": 10,
+    "lateral_drop_employee_to_servers": 10,
+    "lateral_drop_employee_to_humans": 10,
+    "endpoint_changes": 2,
+    "new_endpoint": 1,
+    "young_peer": 1,
+    "rx_spike": 1048576,
+    "tx_spike": 1048576,
+    "wireguard_scrape_failure": 1,
+    "firewall_scrape_failure": 1,
+    "always_on_peer_silent": 1,
+    "service_down": 1,
+    "config_sync_failure": 1,
+    "peer_db_kernel_mismatch": 1,
+    "memory_available_low": 0.1,
+    "load_high": 4,
+    "disk_used_high": 0.15,
+    "conntrack_high": 0.2,
+    "fds_high": 0.2
+  },
+  "saturation_k": 1.2,
+  "bands": {
+    "ignore_below": 15,
+    "grey_below": 40
+  },
+  "floors": [
+    {"family": "isolation_breach", "x_above": 0, "band": "send_direct"},
+    {"family": "availability", "x_above": 0, "band": "send_direct"}
+  ],
+  "confidence": {
+    "duration_full_seconds": 300,
+    "peers_full": 4,
+    "samples_full": 12,
+    "families_full": 3,
+    "duration_weight": 0.3,
+    "peers_weight": 0.2,
+    "samples_weight": 0.2,
+    "families_weight": 0.3
+  }
+}
