@@ -1,0 +1,398 @@
+package wardbell
+
+import (
+	"encoding/json"
+	"math"
+	"testing"
+)
+
+// Golden hand-computed numbers (placeholders, not measurements):
+//
+// idf = ln(1 + 99/(1+0)) = ln(100) = 4.60517 for every signal below.
+// lateral: value 6.2972, baseline 0, scale 10 -> intensity 0.62972 -> x = 2.9000
+//   sat = 2.9/(2.9+1.2) = 0.70732; 20 * sat = 14.146 -> 14.1 (ignore band)
+// identity: value 1.4766, baseline 0, scale 2 -> intensity 0.7383 -> x = 3.4000
+//   sat = 3.4/(3.4+1.2) = 0.73913; 20 * sat = 14.783 -> 14.8 (ignore band)
+// lateral + identity: 14.146 + 14.783 = 28.929 -> 28.9 (grey band)
+// isolation: value 2.1715, baseline 0, scale 5 -> intensity 0.4343 -> x = 2.0000
+//   sat = 2.0/(2.0+1.2) = 0.62500; 35 * sat = 21.875 -> 21.9
+//   all three: 50.804 -> 50.8 (send_direct, floor applied)
+
+func obs(id string, value float64) Signal {
+	return Signal{ID: id, Value: value, BaselineMedian: 0, FiresInBaseline: 0, BaselineWindows: 99}
+}
+
+func goldenWindow(signals ...Signal) Window {
+	families := make(map[string]int)
+	for _, signal := range signals {
+		switch signal.ID {
+		case "lateral_drop_guest_to_all", "lateral_drop_gamer_to_internal", "lateral_drop_gamer_to_guest", "lateral_drop_employee_to_servers", "lateral_drop_employee_to_humans":
+			families["lateral"] = 1
+		case "endpoint_changes", "new_endpoint", "young_peer":
+			families["identity"] = 1
+		case "mirror_drop_server_to_admin", "mirror_drop_server_to_humans":
+			families["isolation_breach"] = 1
+		case "service_down", "always_on_peer_silent", "wireguard_scrape_failure", "firewall_scrape_failure", "config_sync_failure", "peer_db_kernel_mismatch":
+			families["availability"] = 1
+		default:
+			families["host_stress"] = 1
+		}
+	}
+	return Window{
+		Minutes:         5,
+		Signals:         signals,
+		PeersInvolved:   families,
+		DurationSeconds: 300,
+		Samples:         12,
+	}
+}
+
+func assertNear(t *testing.T, name string, got, want float64) {
+	t.Helper()
+	if math.Abs(got-want) > 0.1 {
+		t.Fatalf("%s = %v, want %v within 0.1", name, got, want)
+	}
+}
+
+func TestGoldenScores(t *testing.T) {
+	lateral := obs("lateral_drop_guest_to_all", 6.2972)
+	identity := obs("endpoint_changes", 1.4766)
+	isolation := obs("mirror_drop_server_to_admin", 2.1715)
+
+	cfg, err := DefaultConfig()
+	if err != nil {
+		t.Fatalf("DefaultConfig: %v", err)
+	}
+
+	tests := []struct {
+		name         string
+		signals      []Signal
+		wantScore    float64
+		wantBand     string
+		wantFloor    bool
+		familyChecks map[string]float64
+	}{
+		{
+			name:      "lateral alone",
+			signals:   []Signal{lateral},
+			wantScore: 14.1,
+			wantBand:  BandIgnore,
+			familyChecks: map[string]float64{
+				"lateral": 14.1,
+			},
+		},
+		{
+			name:      "identity alone",
+			signals:   []Signal{identity},
+			wantScore: 14.8,
+			wantBand:  BandIgnore,
+			familyChecks: map[string]float64{
+				"identity": 14.8,
+			},
+		},
+		{
+			name:      "lateral and identity are grey",
+			signals:   []Signal{lateral, identity},
+			wantScore: 28.9,
+			wantBand:  BandGrey,
+			familyChecks: map[string]float64{
+				"lateral":  14.1,
+				"identity": 14.8,
+			},
+		},
+		{
+			name:      "isolation pushes the total to send direct",
+			signals:   []Signal{lateral, identity, isolation},
+			wantScore: 50.8,
+			wantBand:  BandSendDirect,
+			wantFloor: true,
+			familyChecks: map[string]float64{
+				"lateral":          14.1,
+				"identity":         14.8,
+				"isolation_breach": 21.9,
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			output, err := cfg.Score(goldenWindow(tc.signals...))
+			if err != nil {
+				t.Fatalf("Score: %v", err)
+			}
+			assertNear(t, "score", output.Score, tc.wantScore)
+			if output.Band != tc.wantBand {
+				t.Fatalf("band = %q, want %q", output.Band, tc.wantBand)
+			}
+			if output.FloorApplied != tc.wantFloor {
+				t.Fatalf("floor_applied = %v, want %v", output.FloorApplied, tc.wantFloor)
+			}
+			for family, want := range tc.familyChecks {
+				found := false
+				for _, scored := range output.Families {
+					if scored.ID == family {
+						assertNear(t, "family "+family, scored.Score, want)
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("family %q missing from output", family)
+				}
+			}
+		})
+	}
+}
+
+func TestEmptyInput(t *testing.T) {
+	output, err := Score(Window{})
+	if err != nil {
+		t.Fatalf("Score(empty): %v", err)
+	}
+	if output.Score != 0 || output.Confidence != 0 || output.FloorApplied {
+		t.Fatalf("empty output = %+v, want zero score, zero confidence, no floor", output)
+	}
+	if output.Band != BandIgnore {
+		t.Fatalf("empty band = %q, want ignore", output.Band)
+	}
+	if len(output.Families) != 6 {
+		t.Fatalf("empty families = %d, want 6", len(output.Families))
+	}
+	for _, family := range output.Families {
+		if family.X != 0 || family.Score != 0 || len(family.Signals) != 0 {
+			t.Fatalf("empty family %q = %+v, want all zero", family.ID, family)
+		}
+	}
+	if len(output.Filters) != 0 {
+		t.Fatalf("empty filters = %v, want none", output.Filters)
+	}
+}
+
+func TestInvalidWindowRejected(t *testing.T) {
+	base := func() Window {
+		return Window{
+			Minutes:         5,
+			Signals:         []Signal{obs("rx_spike", 1)},
+			PeersInvolved:   map[string]int{"data_movement": 1},
+			DurationSeconds: 300,
+			Samples:         12,
+		}
+	}
+	tests := []struct {
+		name   string
+		mutate func(*Window)
+	}{
+		{name: "NaN value", mutate: func(w *Window) { w.Signals[0].Value = math.NaN() }},
+		{name: "negative value", mutate: func(w *Window) { w.Signals[0].Value = -1 }},
+		{name: "positive infinity", mutate: func(w *Window) { w.Signals[0].Value = math.Inf(1) }},
+		{name: "NaN baseline", mutate: func(w *Window) { w.Signals[0].BaselineMedian = math.NaN() }},
+		{name: "negative baseline", mutate: func(w *Window) { w.Signals[0].BaselineMedian = -1 }},
+		{name: "negative fires in baseline", mutate: func(w *Window) { w.Signals[0].FiresInBaseline = -1 }},
+		{name: "fires above windows", mutate: func(w *Window) { w.Signals[0].BaselineWindows = 1; w.Signals[0].FiresInBaseline = 2 }},
+		{name: "unknown signal", mutate: func(w *Window) { w.Signals[0].ID = "unknown_signal" }},
+		{name: "duplicate signal", mutate: func(w *Window) { w.Signals = append(w.Signals, w.Signals[0]) }},
+		{name: "negative minutes", mutate: func(w *Window) { w.Minutes = -1 }},
+		{name: "negative duration", mutate: func(w *Window) { w.DurationSeconds = -1 }},
+		{name: "negative samples", mutate: func(w *Window) { w.Samples = -1 }},
+		{name: "negative peers", mutate: func(w *Window) { w.PeersInvolved["data_movement"] = -1 }},
+		{name: "unknown family in peers", mutate: func(w *Window) { w.PeersInvolved["bogus"] = 1 }},
+		{name: "negative sleeping laptops", mutate: func(w *Window) { w.Context.SleepingLaptops = -1 }},
+		{name: "hour out of range", mutate: func(w *Window) { w.Context.HourLocal = 24 }},
+		{name: "weekday out of range", mutate: func(w *Window) { w.Context.Weekday = 7 }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			window := base()
+			tc.mutate(&window)
+			if _, err := Score(window); err == nil {
+				t.Fatal("Score() error = nil, want error")
+			}
+		})
+	}
+}
+
+func TestFloorWithTinyScore(t *testing.T) {
+	window := goldenWindow(obs("mirror_drop_server_to_admin", 0.001))
+	window.DurationSeconds = 30
+	window.Samples = 1
+	window.PeersInvolved = map[string]int{"isolation_breach": 1}
+	output, err := Score(window)
+	if err != nil {
+		t.Fatalf("Score: %v", err)
+	}
+	if output.Score >= 1 {
+		t.Fatalf("score = %v, want a tiny score", output.Score)
+	}
+	if output.Band != BandSendDirect || !output.FloorApplied {
+		t.Fatalf("band = %q floor = %v, want send_direct with floor applied", output.Band, output.FloorApplied)
+	}
+}
+
+func TestSingleBlipHasLowConfidence(t *testing.T) {
+	window := goldenWindow(obs("lateral_drop_guest_to_all", 6.2972))
+	window.DurationSeconds = 30
+	window.Samples = 1
+	window.PeersInvolved = map[string]int{"lateral": 1}
+	output, err := Score(window)
+	if err != nil {
+		t.Fatalf("Score: %v", err)
+	}
+	if output.Confidence >= 0.5 {
+		t.Fatalf("single blip confidence = %v, want below 0.5", output.Confidence)
+	}
+	if output.Confidence < 0 || output.Confidence > 1 {
+		t.Fatalf("confidence = %v, out of range", output.Confidence)
+	}
+}
+
+func TestSaturationStaysBelowFamilyWeight(t *testing.T) {
+	cfg, err := DefaultConfig()
+	if err != nil {
+		t.Fatalf("DefaultConfig: %v", err)
+	}
+	signals := make([]Signal, 0, len(cfg.Families["lateral"]))
+	for _, id := range cfg.Families["lateral"] {
+		signals = append(signals, obs(id, 1000000))
+	}
+	output, err := cfg.Score(goldenWindow(signals...))
+	if err != nil {
+		t.Fatalf("Score: %v", err)
+	}
+	for _, family := range output.Families {
+		if family.ID == "lateral" {
+			if family.Score >= cfg.Weights["lateral"] {
+				t.Fatalf("lateral family score = %v, must stay below weight %v", family.Score, cfg.Weights["lateral"])
+			}
+			if family.Score <= cfg.Weights["lateral"]*0.9 {
+				t.Fatalf("lateral family score = %v, want near saturation", family.Score)
+			}
+		}
+	}
+	if output.Score > 100 {
+		t.Fatalf("total score = %v, must not exceed the weight sum", output.Score)
+	}
+}
+
+func TestFilters(t *testing.T) {
+	isolation := obs("mirror_drop_server_to_admin", 2.1715)
+	lateral := obs("lateral_drop_guest_to_all", 6.2972)
+	identity := obs("endpoint_changes", 1.4766)
+	availability := obs("service_down", 1)
+
+	t.Run("maintenance filters non-isolation only", func(t *testing.T) {
+		window := goldenWindow(isolation, lateral, identity, availability)
+		window.Context.MaintenanceWindow = true
+		output, err := Score(window)
+		if err != nil {
+			t.Fatalf("Score: %v", err)
+		}
+		if len(output.Filters) != 1 || output.Filters[0].ID != FilterMaintenanceWindow {
+			t.Fatalf("filters = %+v, want one maintenance_window filter", output.Filters)
+		}
+		filter := output.Filters[0]
+		if len(filter.Families) != 3 {
+			t.Fatalf("filtered families = %v, want lateral, identity, availability", filter.Families)
+		}
+		for _, family := range output.Families {
+			if family.ID == "isolation_breach" {
+				if len(family.Signals) != 1 || family.X <= 0 {
+					t.Fatalf("isolation_breach must never be filtered: %+v", family)
+				}
+			} else if family.X != 0 || len(family.Signals) != 0 {
+				t.Fatalf("family %q should be filtered, got %+v", family.ID, family)
+			}
+		}
+	})
+
+	t.Run("maintenance never filters isolation alone", func(t *testing.T) {
+		window := goldenWindow(isolation)
+		window.Context.MaintenanceWindow = true
+		output, err := Score(window)
+		if err != nil {
+			t.Fatalf("Score: %v", err)
+		}
+		if len(output.Filters) != 0 {
+			t.Fatalf("filters = %+v, want none when only isolation is present", output.Filters)
+		}
+		if !output.FloorApplied || output.Band != BandSendDirect {
+			t.Fatalf("isolation must still send direct: band=%q floor=%v", output.Band, output.FloorApplied)
+		}
+	})
+
+	t.Run("sleeping laptops excuse identity and availability", func(t *testing.T) {
+		window := goldenWindow(identity, availability)
+		window.PeersInvolved = map[string]int{"identity": 1, "availability": 1}
+		window.Context.SleepingLaptops = 1
+		output, err := Score(window)
+		if err != nil {
+			t.Fatalf("Score: %v", err)
+		}
+		if len(output.Filters) != 1 || output.Filters[0].ID != FilterSleepingLaptops {
+			t.Fatalf("filters = %+v, want one sleeping_laptops filter", output.Filters)
+		}
+		if output.Score != 0 || output.Band != BandIgnore {
+			t.Fatalf("filtered window score = %v band = %q, want zero and ignore", output.Score, output.Band)
+		}
+	})
+
+	t.Run("mixed family is not excused", func(t *testing.T) {
+		window := goldenWindow(identity, availability)
+		window.PeersInvolved = map[string]int{"identity": 1, "availability": 2}
+		window.Context.SleepingLaptops = 1
+		output, err := Score(window)
+		if err != nil {
+			t.Fatalf("Score: %v", err)
+		}
+		if len(output.Filters) != 1 || output.Filters[0].ID != FilterSleepingLaptops {
+			t.Fatalf("filters = %+v, want sleeping_laptops filter for identity only", output.Filters)
+		}
+		if len(output.Filters[0].Families) != 1 || output.Filters[0].Families[0] != "identity" {
+			t.Fatalf("filtered families = %v, want identity only", output.Filters[0].Families)
+		}
+		if output.Band != BandSendDirect || !output.FloorApplied {
+			t.Fatalf("availability must remain and hit its floor: band=%q floor=%v", output.Band, output.FloorApplied)
+		}
+	})
+}
+
+func TestDeterministicOutput(t *testing.T) {
+	window := goldenWindow(
+		obs("lateral_drop_employee_to_servers", 6.2972),
+		obs("endpoint_changes", 1.4766),
+		obs("rx_spike", 1500000),
+	)
+	window.Context.MaintenanceWindow = false
+	window.PeersInvolved = map[string]int{"lateral": 1, "identity": 1, "data_movement": 1}
+
+	first, err := Score(window)
+	if err != nil {
+		t.Fatalf("first Score: %v", err)
+	}
+	second, err := Score(window)
+	if err != nil {
+		t.Fatalf("second Score: %v", err)
+	}
+	firstJSON, err := json.Marshal(first)
+	if err != nil {
+		t.Fatalf("marshal first: %v", err)
+	}
+	secondJSON, err := json.Marshal(second)
+	if err != nil {
+		t.Fatalf("marshal second: %v", err)
+	}
+	if string(firstJSON) != string(secondJSON) {
+		t.Fatalf("output is not byte-identical:\n%s\n%s", firstJSON, secondJSON)
+	}
+	reversed := window
+	reversed.Signals = []Signal{window.Signals[2], window.Signals[1], window.Signals[0]}
+	third, err := Score(reversed)
+	if err != nil {
+		t.Fatalf("third Score: %v", err)
+	}
+	thirdJSON, err := json.Marshal(third)
+	if err != nil {
+		t.Fatalf("marshal third: %v", err)
+	}
+	if string(firstJSON) != string(thirdJSON) {
+		t.Fatalf("output depends on input signal order:\n%s\n%s", firstJSON, thirdJSON)
+	}
+}
