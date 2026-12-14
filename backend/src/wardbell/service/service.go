@@ -65,16 +65,18 @@ const (
 
 // Config is the service configuration.
 type Config struct {
-	PrometheusURL     string
-	AlertmanagerURL   string
-	Interval          time.Duration
-	Window            time.Duration
-	Mode              Mode
-	MaintenanceWindow bool
-	Client            *http.Client
-	Now               func() time.Time
-	Verifier          Verifier
-	Queries           wardbell.QueryConfig
+	PrometheusURL   string
+	AlertmanagerURL string
+	Interval        time.Duration
+	Window          time.Duration
+	Mode            Mode
+	// MaintenanceUntil is the RFC3339 end of the maintenance window. Empty,
+	// invalid or past values mean maintenance is off.
+	MaintenanceUntil time.Time
+	Client           *http.Client
+	Now              func() time.Time
+	Verifier         Verifier
+	Queries          wardbell.QueryConfig
 }
 
 // ConfigFromEnv reads the WARDBELL_* environment variables with placeholder
@@ -115,13 +117,12 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("WARDBELL_MODE must be off, shadow or active, got %q", value)
 		}
 	}
-	switch strings.ToLower(strings.TrimSpace(getenv("WARDBELL_MAINTENANCE"))) {
-	case "", "off":
-		cfg.MaintenanceWindow = false
-	case "on":
-		cfg.MaintenanceWindow = true
-	default:
-		return Config{}, errors.New("WARDBELL_MAINTENANCE must be on or off")
+	// MaintenanceUntil is an RFC3339 end time. Empty or invalid values mean
+	// off; a past value is off at evaluation time against the injectable clock.
+	if value := strings.TrimSpace(getenv("WARDBELL_MAINTENANCE_UNTIL")); value != "" {
+		if until, err := time.Parse(time.RFC3339, value); err == nil {
+			cfg.MaintenanceUntil = until
+		}
 	}
 	queries, err := wardbell.DefaultQueries()
 	if err != nil {
@@ -549,7 +550,7 @@ func (s *Service) collectWindow(ctx context.Context) (wardbell.Window, error) {
 		DurationSeconds: int(s.cfg.Window / time.Second),
 		Samples:         samples,
 		Context: wardbell.Context{
-			MaintenanceWindow: s.cfg.MaintenanceWindow,
+			MaintenanceWindow: s.maintenanceActive(now),
 			// No per-family sleeping-laptop data source exists yet; the
 			// service sends an empty map until one is added.
 			SleepingLaptopPeersInvolved: map[string]int{},
@@ -557,6 +558,12 @@ func (s *Service) collectWindow(ctx context.Context) (wardbell.Window, error) {
 			Weekday:                     int(now.Weekday()),
 		},
 	}, nil
+}
+
+// maintenanceActive reports whether now is strictly before MaintenanceUntil.
+// An empty, invalid (zero) or past end time means maintenance is off.
+func (s *Service) maintenanceActive(now time.Time) bool {
+	return !s.cfg.MaintenanceUntil.IsZero() && now.Before(s.cfg.MaintenanceUntil)
 }
 
 type promResponse struct {
