@@ -13,11 +13,13 @@ type Signal struct {
 }
 
 // Context carries the known-harmless hints and local time for a window.
+// SleepingLaptopPeersInvolved maps a family to the number of peers involved in
+// that family that are sleeping laptops. Only identity and availability use it.
 type Context struct {
-	MaintenanceWindow bool `json:"maintenance_window"`
-	SleepingLaptops   int  `json:"sleeping_laptops"`
-	HourLocal         int  `json:"hour_local"`
-	Weekday           int  `json:"weekday"`
+	MaintenanceWindow           bool           `json:"maintenance_window"`
+	SleepingLaptopPeersInvolved map[string]int `json:"sleeping_laptop_peers_involved,omitempty"`
+	HourLocal                   int            `json:"hour_local"`
+	Weekday                     int            `json:"weekday"`
 }
 
 // Window is the input for one scoring window.

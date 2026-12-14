@@ -515,8 +515,11 @@ func (s *Service) collectWindow(ctx context.Context) (wardbell.Window, error) {
 		Samples:         samples,
 		Context: wardbell.Context{
 			MaintenanceWindow: s.cfg.MaintenanceWindow,
-			HourLocal:         now.Hour(),
-			Weekday:           int(now.Weekday()),
+			// No per-family sleeping-laptop data source exists yet; the
+			// service sends an empty map until one is added.
+			SleepingLaptopPeersInvolved: map[string]int{},
+			HourLocal:                   now.Hour(),
+			Weekday:                     int(now.Weekday()),
 		},
 	}, nil
 }

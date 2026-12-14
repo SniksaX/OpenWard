@@ -71,14 +71,16 @@ func (c Config) Score(window Window) (Output, error) {
 	}
 
 	// Sleeping laptops excuse identity and availability signals, but only when
-	// every peer involved in that family is counted as a sleeping laptop. The
-	// input carries only per-family counts, so a mixed family is not excused.
-	if window.Context.SleepingLaptops > 0 {
+	// every peer involved in that family is counted as a sleeping laptop. A
+	// sleeping laptop elsewhere does not excuse this family; a mixed family is
+	// not excused.
+	if len(window.Context.SleepingLaptopPeersInvolved) > 0 {
 		families := make([]string, 0, 2)
 		signals := make([]string, 0)
 		for _, family := range []string{"identity", "availability"} {
 			peers := window.PeersInvolved[family]
-			if peers <= 0 || window.Context.SleepingLaptops < peers {
+			sleeping := window.Context.SleepingLaptopPeersInvolved[family]
+			if peers <= 0 || sleeping < peers {
 				continue
 			}
 			suppressed := make([]string, 0)
@@ -204,8 +206,16 @@ func validateWindow(c Config, window Window) error {
 	if window.Samples < 0 {
 		return errors.New("wardbell: window samples must be non-negative")
 	}
-	if window.Context.SleepingLaptops < 0 {
-		return errors.New("wardbell: context sleeping_laptops must be non-negative")
+	for family, count := range window.Context.SleepingLaptopPeersInvolved {
+		if _, ok := c.Families[family]; !ok {
+			return fmt.Errorf("wardbell: unknown family %q in sleeping_laptop_peers_involved", family)
+		}
+		if count < 0 {
+			return fmt.Errorf("wardbell: sleeping_laptop_peers_involved[%q] must be non-negative", family)
+		}
+		if count > window.PeersInvolved[family] {
+			return fmt.Errorf("wardbell: sleeping_laptop_peers_involved[%q] exceeds peers_involved[%q]", family, family)
+		}
 	}
 	if window.Context.HourLocal < 0 || window.Context.HourLocal > 23 {
 		return errors.New("wardbell: context hour_local must be between 0 and 23")
