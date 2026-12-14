@@ -562,21 +562,21 @@ func TestConfigFromEnvValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ConfigFromEnv defaults: %v", err)
 	}
-	if cfg.PrometheusURL != DefaultPrometheusURL || cfg.AlertmanagerURL != DefaultAlertmanagerURL || cfg.Interval != DefaultInterval || cfg.Window != DefaultWindow || cfg.Mode != ModeShadow || cfg.MaintenanceWindow {
+	if cfg.PrometheusURL != DefaultPrometheusURL || cfg.AlertmanagerURL != DefaultAlertmanagerURL || cfg.Interval != DefaultInterval || cfg.Window != DefaultWindow || cfg.Mode != ModeShadow || !cfg.MaintenanceUntil.IsZero() {
 		t.Fatalf("defaults = %+v", cfg)
 	}
 	cfg, err = ConfigFromEnv(env(map[string]string{
-		"WARDBELL_PROMETHEUS_URL":   "https://prom.example.invalid:9090",
-		"WARDBELL_ALERTMANAGER_URL": "http://127.0.0.1:9999",
-		"WARDBELL_INTERVAL":         "30s",
-		"WARDBELL_WINDOW":           "5m",
-		"WARDBELL_MODE":             "shadow",
-		"WARDBELL_MAINTENANCE":      "on",
+		"WARDBELL_PROMETHEUS_URL":    "https://prom.example.invalid:9090",
+		"WARDBELL_ALERTMANAGER_URL":  "http://127.0.0.1:9999",
+		"WARDBELL_INTERVAL":          "30s",
+		"WARDBELL_WINDOW":            "5m",
+		"WARDBELL_MODE":              "shadow",
+		"WARDBELL_MAINTENANCE_UNTIL": "2030-01-02T03:04:05Z",
 	}))
 	if err != nil {
 		t.Fatalf("ConfigFromEnv custom: %v", err)
 	}
-	if cfg.Interval != 30*time.Second || cfg.Window != 5*time.Minute || cfg.Mode != ModeShadow || !cfg.MaintenanceWindow {
+	if cfg.Interval != 30*time.Second || cfg.Window != 5*time.Minute || cfg.Mode != ModeShadow || cfg.MaintenanceUntil.UTC().Format(time.RFC3339) != "2030-01-02T03:04:05Z" {
 		t.Fatalf("custom config = %+v", cfg)
 	}
 	_, err = ConfigFromEnv(env(map[string]string{"WARDBELL_MODE": "active"}))
@@ -594,12 +594,19 @@ func TestConfigFromEnvValidation(t *testing.T) {
 		{"WARDBELL_MODE": "page"},
 		{"WARDBELL_MODE": "active"},
 		{"WARDBELL_WINDOW": "11m"},
-		{"WARDBELL_MAINTENANCE": "maybe"},
 	}
 	for _, values := range invalid {
 		if _, err := ConfigFromEnv(env(values)); err == nil {
 			t.Fatalf("ConfigFromEnv(%v) error = nil, want error", values)
 		}
+	}
+	// An invalid maintenance end time is not a config error; it means off.
+	cfg, err = ConfigFromEnv(env(map[string]string{"WARDBELL_MAINTENANCE_UNTIL": "not-a-time"}))
+	if err != nil {
+		t.Fatalf("ConfigFromEnv invalid maintenance until: %v", err)
+	}
+	if !cfg.MaintenanceUntil.IsZero() {
+		t.Fatalf("invalid maintenance until = %v, want zero", cfg.MaintenanceUntil)
 	}
 }
 
@@ -735,7 +742,7 @@ func TestServiceMaintenanceSuppressesAvailabilityFloor(t *testing.T) {
 	amServer, am := newFakeAlertmanager(t)
 	clock := &testClock{now: time.Unix(1700000000, 0)}
 	svc := newTestService(t, promServer.URL, amServer.URL, clock, func(c *Config) {
-		c.MaintenanceWindow = true
+		c.MaintenanceUntil = clock.Now().Add(time.Hour)
 	})
 	prom.setSignal(queries, "service_down", "value", "1")
 	decision, err := svc.Tick(context.Background())
@@ -882,5 +889,81 @@ func TestHistorySelectorIgnoresUnrelatedTarget(t *testing.T) {
 		if signal.BaselineWindows != 672 {
 			t.Fatalf("signal %q baseline windows = %d, want 672 despite a newer unrelated target", signal.ID, signal.BaselineWindows)
 		}
+	}
+}
+
+func TestMaintenanceExpiry(t *testing.T) {
+	promServer, prom, queries := newFakePrometheus(t)
+	amServer, _ := newFakeAlertmanager(t)
+	clock := &testClock{now: time.Unix(1700000000, 0)}
+	until := clock.Now().Add(10 * time.Minute)
+	svc := newTestService(t, promServer.URL, amServer.URL, clock, func(c *Config) {
+		c.MaintenanceUntil = until
+	})
+	prom.setSignal(queries, "service_down", "value", "1")
+	prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+
+	decision, err := svc.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick before expiry: %v", err)
+	}
+	if decision.Band != wardbell.BandSendDirect || !decision.FloorApplied || decision.TopFamily != "isolation_breach" {
+		t.Fatalf("before expiry decision = %+v, want only isolation_breach to alert", decision)
+	}
+
+	prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "0")
+	clock.Advance(10 * time.Minute)
+	decision, err = svc.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick at expiry: %v", err)
+	}
+	if decision.TopFamily != "availability" || decision.Band != wardbell.BandSendDirect || !decision.FloorApplied {
+		t.Fatalf("at expiry decision = %+v, want availability floor active once now >= until", decision)
+	}
+
+	// A maintenance window that is already in the past is off from the start.
+	promServer2, prom2, queries2 := newFakePrometheus(t)
+	amServer2, am2 := newFakeAlertmanager(t)
+	clock2 := &testClock{now: time.Unix(1700000000, 0)}
+	svc2 := newTestService(t, promServer2.URL, amServer2.URL, clock2, func(c *Config) {
+		c.MaintenanceUntil = clock2.Now().Add(-time.Minute)
+	})
+	prom2.setSignal(queries2, "service_down", "value", "1")
+	pastDecision, err := svc2.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick past until: %v", err)
+	}
+	if pastDecision.Band != wardbell.BandSendDirect || !pastDecision.FloorApplied || pastDecision.TopFamily != "availability" || !pastDecision.Posted {
+		t.Fatalf("past until decision = %+v, want availability floor active", pastDecision)
+	}
+	if am2.count() != 1 {
+		t.Fatalf("past until alerts = %d, want 1", am2.count())
+	}
+}
+
+func TestSelfFailureNeverSuppressedByMaintenance(t *testing.T) {
+	promServer, prom, queries := newFakePrometheus(t)
+	amServer, am := newFakeAlertmanager(t)
+	clock := &testClock{now: time.Unix(1700000000, 0)}
+	svc := newTestService(t, promServer.URL, amServer.URL, clock, func(c *Config) {
+		c.MaintenanceUntil = clock.Now().Add(time.Hour)
+	})
+	_ = queries
+	prom.mu.Lock()
+	prom.status = http.StatusInternalServerError
+	prom.mu.Unlock()
+	decision, err := svc.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if !decision.SelfFailure || !decision.Posted || decision.Band != "self_failure" {
+		t.Fatalf("self-failure decision = %+v, want posted self-failure during maintenance", decision)
+	}
+	alert := am.last(t)
+	if alert.Labels["alertname"] != "WardbellSelfFailure" || alert.Labels["family"] != "self" || alert.Labels["band"] != "fail_open" {
+		t.Fatalf("self-failure labels = %v", alert.Labels)
+	}
+	if am.count() != 1 {
+		t.Fatalf("self-failure alerts = %d, want 1", am.count())
 	}
 }
