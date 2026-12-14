@@ -2,7 +2,10 @@
 
 Wardbell is the last guard before an alert reaches my phone. It watches OpenWard's own data, scores anything unusual, and asks an AI to separate real incidents from background noise before sending an email.
 
-Status: design draft. No number in this document has been measured yet. Every threshold below is a placeholder that will be set from fault-injection runs.
+Status: design draft. Nothing in this document has been measured yet. Every
+weight, threshold and formula constant below is a placeholder that will be set
+from fault-injection runs. Synthetic test traces are labeled synthetic and are
+not measurements.
 
 ## 1. Why
 
@@ -29,78 +32,157 @@ Non-goals
 ```mermaid
 flowchart LR
   OW[OpenWard /metrics] --> P[Prometheus]
-  P --> D[Detectors and score]
+  P --> G[Grafana display only]
+  P -->|Prometheus HTTP API| W[Wardbell service]
+  W --> D[Detectors and score]
   D -->|below low| I[Ignore]
   D -->|above high| M[Alertmanager]
   D -->|middle band| V[AI verifier]
-  V -->|real, unsure or failed| M
-  V -->|benign| S[Suppress and log]
+  V -->|notify or escalate| M
+  V -->|suppress| S[Suppress and log]
+  V -->|error, timeout or invalid| M
   M --> E[Email]
 ```
 
-Prometheus pulls `/metrics` from OpenWard every 15 seconds. It never receives pushed data. A small Wardbell service queries Prometheus on a timer, computes scores, and hands candidates to Alertmanager. Prometheus, Grafana and Alertmanager run in Docker next to OpenWard on the gateway.
+Prometheus pulls `/metrics` from OpenWard every 15 seconds. It never receives
+pushed data. Grafana is display only. Wardbell queries the Prometheus HTTP API on
+a timer, never Grafana, computes the deterministic score, and only then may hand
+a middle-band candidate to the verifier. It never writes to WireGuard, iptables
+or the database. Prometheus, Grafana and Alertmanager run in Docker next to
+OpenWard on the gateway.
+
+In this release the scoring package, verifier contract and synthetic replay are
+implemented in Go. The runtime Wardbell service that queries the Prometheus HTTP
+API, the Alertmanager handoff and the verifier call itself are not wired yet.
 
 ## 4. Signals
 
-The signals come from OpenWard's own zone rules, which define what normal looks like.
+Families are a closed set. Every signal ID below belongs to exactly one family
+and is defined in `backend/src/wardbell/config.json`. Signal values come from the
+OpenWard metrics; where no metric exists yet the signal can only be supplied by
+future trace input, as noted.
 
-| # | Signal | Why it matters | Data |
+| Family | Signal IDs | Data source | Why it matters |
 |---|---|---|---|
-| 1 | Mirror violation: drops on the servers-to-users rule increase | A legitimate server never starts a connection toward a user device | New: iptables drop counter per rule |
-| 2 | Lateral attempts: drops on user-to-user or user-to-admin rules above that rule's normal rate | Looks like a scan from a user device | Same new counter |
-| 3 | New endpoint: a peer handshakes from an address it has not used before | Possible stolen key | New: endpoint change counter per peer |
-| 4 | Traffic spike: a peer's rx or tx far above its own last-hour average | Exfiltration, or a large download | Exists today |
-| 5 | Down or silent: scrape failure, or an always-on peer silent too long | Service or tunnel failure | Exists today |
+| `isolation_breach` | `mirror_drop_server_to_admin`, `mirror_drop_server_to_humans` | `openward_firewall_drops_total{signal="mirror",rule=...}` | A legitimate server never starts a connection toward a user device. |
+| `lateral` | `lateral_drop_guest_to_all`, `lateral_drop_gamer_to_internal`, `lateral_drop_gamer_to_guest`, `lateral_drop_employee_to_servers`, `lateral_drop_employee_to_humans` | `openward_firewall_drops_total{signal="lateral",rule=...}` | A scan or probe from a user device. |
+| `identity` | `endpoint_changes`, `new_endpoint`, `young_peer` | `openward_peer_endpoint_changes_total`; `openward_peer_endpoint_info`; `young_peer` has no metric yet | Possible stolen key. |
+| `data_movement` | `rx_spike`, `tx_spike` | `openward_peer_receive_bytes_total`, `openward_peer_transmit_bytes_total` | Exfiltration or a large legitimate transfer. |
+| `availability` | `wireguard_scrape_failure`, `firewall_scrape_failure`, `always_on_peer_silent`, `service_down`, `config_sync_failure`, `peer_db_kernel_mismatch` | `openward_wireguard_scrape_success`, `openward_firewall_scrape_success`, `openward_peer_always_on` with handshake age, `openward_service_up`, `openward_wg_config_sync_success`, `openward_wg_peers_db_active` and `openward_wg_peers_kernel` | Tunnel, service or configuration failure. |
+| `host_stress` | `memory_available_low`, `load_high`, `disk_used_high`, `conntrack_high`, `fds_high` | the `openward_host_*` metrics | Host resource pressure as context. |
 
-The exact list of firewall rules to count comes from `backend/src/services/configs.service.go` and is confirmed during the audit step.
+Always-on mapping: `desktop` is treated as always on (an assumption to review),
+`mobile` and unknown device types are not. The mapping lives in one function in
+`backend/src/metrics` and is exposed as `openward_peer_always_on{peer,zone}`.
+
+Supporting counters, not yet mapped to a family: `openward_api_requests_denied_total{reason}`
+with the closed reasons `admin_ip`, `unauthorized`, `forbidden`, `metrics_token`,
+and `openward_login_failures_total` with no labels. They carry no username or IP.
+
+Known harmless filters are applied before scoring and reported in the output:
+- `maintenance_window`: suppresses every family except `isolation_breach`, which
+  is never filtered.
+- `sleeping_laptops`: excuses `identity` and `availability` signals, but only when
+  every peer involved in that family is counted as a sleeping laptop. The input
+  carries only per-family peer counts, so a mixed family is not excused.
 
 ## 5. Scoring
 
-Each signal has a weight. The score is the sum of the weights of the signals that fired. Confidence is separate from severity: it grows with duration, number of affected peers and number of samples, so a single blip never sends an email.
+The deterministic scorer lives in `backend/src/wardbell`. It is pure Go with no
+I/O, no clock and no randomness. The embedded config is decoded with
+`DisallowUnknownFields` and validated at load (positive weights summing to 100,
+every signal mapped to exactly one family, no duplicate IDs, known scales).
 
-Placeholder example, to be replaced by measured values:
+Placeholder family weights `W_f` (sum 100):
 
-| Signal | Weight |
+| Family | `W_f` |
 |---|---|
-| Mirror violation | 20 |
-| Lateral attempts | 8 |
-| New endpoint | 8 |
-| Traffic spike | 5 |
-| Down or silent | 10 |
+| `isolation_breach` | 35 |
+| `lateral` | 20 |
+| `identity` | 20 |
+| `availability` | 10 |
+| `data_movement` | 10 |
+| `host_stress` | 5 |
 
-Three bands:
-- Score below the low threshold: ignored.
-- Score at or above the high threshold: emailed directly, no AI. Signal 1 always lands here.
-- In between: sent to the AI verifier.
+For each signal `s` in family `f`:
 
-The AI never touches the score. It cannot raise or lower severity.
+- `idf_s = ln(1 + N / (1 + n_s))`, where `N = baseline_windows` and
+  `n_s = fires_in_baseline`.
+- `intensity_s = clamp((value - baseline_median) / scale_s, 0, 1)`, where
+  `scale_s` is the per-signal placeholder scale from the config.
+- `x_f = sum(idf_s * intensity_s)` over the observed signals in `f`.
+- `sat_f = x_f / (x_f + k)` with placeholder `k = 1.2`.
+- `score = sum(W_f * sat_f)` over the families.
 
-Known harmless causes are filtered before scoring: a planned maintenance window, a peer marked as a laptop that sleeps, a peer flapping within a set bound.
+Bands (placeholders): `score < 15` is `ignore`; `15 <= score < 40` is `grey`
+(goes to the verifier); `score >= 40` is `send_direct`. Floors live in the config
+and force a band when a family's `x_f` is above the floor threshold. The default
+config has two floors: `isolation_breach` above 0 forces `send_direct` (the
+required signal-1 floor), and `availability` above 0 forces `send_direct` as well.
+The availability floor is an addition to the original design: its weight is 10,
+so an availability-only window can never reach the grey band at 15, while the
+synthetic gate requires no real scenario in `ignore`. This needs review.
+
+Confidence is separate from severity and lives in `[0, 1]`. It is a placeholder
+weighted mean of four saturating terms: duration / 300 seconds (weight 0.3),
+peers involved / 4 (weight 0.2), samples / 12 (weight 0.2), and families that
+fired / 3 (weight 0.3). Peers involved is the maximum per-family count, which is
+also the number of per-window peer refs. A single short blip with one peer, one
+sample and one family stays at low confidence.
+
+Output is deterministic JSON: score, confidence, band, floor_applied, families
+(each with id, x, score and per-signal id, idf, intensity in config order) and
+the applied filters. There are no maps in the output, so the same input gives
+byte-identical JSON.
+
+Placeholder constants, all in `backend/src/wardbell/config.json` unless noted:
+family weights (35/20/20/10/10/5), per-signal scales, `saturation_k` 1.2, bands
+15 and 40, both floors, and confidence constants (300 s, 4, 12, 3 and weights
+0.3/0.2/0.2/0.3). Alert thresholds in
+`observability/prometheus/rules/openward.rules.yml` are placeholders too. The
+always-on mapping (desktop on, mobile and unknown off) is a placeholder
+assumption. Synthetic trace labels are constructed, not measured.
 
 ## 6. AI verifier
 
-Only middle-band candidates reach it.
+Only middle-band candidates reach the verifier, and only after the deterministic
+score. The verifier cannot raise or lower severity.
 
-Input is a typed summary of numbers only: signal names, zone names, rule names, counts, rates, durations. No peer names, no IP addresses, no log text. This keeps data private even with a hosted model, and leaves no free text for an attacker to inject instructions into.
+Input is built by `BuildVerifierInput` from a scored window: numbers only, peer
+names replaced by per-window refs `p1..pn`, zones limited to the closed set
+`admin`, `hidden_server`, `shared_server`, `employee`, `gamer`, `guest`. It
+contains signal and family IDs, `idf` and intensity numbers, counts and the
+band/floor/filter state. It carries no IP addresses, no peer names, no endpoint
+strings and no free text. The caller supplies the zone for each peer ref, and
+the zones are validated against the closed set. `JSON()` renders it and
+`Summary()` renders a deterministic template string generated by code from the
+numbers, not by a model.
 
-Output is strict JSON. The model returns findings as booleans, which then pass through the same weight table as the detectors.
+Output is strict JSON:
 
-```json
-{
-  "verdict": "real | benign | unsure",
-  "findings": [
-    { "id": "scan_pattern", "present": true },
-    { "id": "known_backup_window", "present": null }
-  ],
-  "could_not_verify": ["no baseline for this peer"]
-}
-```
+| Field | Values |
+|---|---|
+| `decision` | `notify`, `suppress`, `escalate` |
+| `reason_code` | `scan_pattern`, `key_compromise_suspected`, `known_backup_window`, `laptop_sleep`, `benign_transfer`, `transient_blip`, `service_failure`, `unknown` |
+| `confidence` | number in `[0, 1]` |
 
-Rules:
-- `null` means unknown. `false` or `0` means measured and absent.
-- Fail open: a timeout, an error, invalid JSON, an unknown finding id, or `unsure` all send the original alert unchanged.
-- Shadow mode first: the verdict is logged but not acted on. The AI may only suppress an alert class after the evaluation shows it is safe for that class. Until then everything is sent.
-- A call budget per decision. Any failure ends in "send".
+Parsing uses `DisallowUnknownFields`, rejects trailing data, missing fields,
+unknown decisions or reason codes, and out-of-range confidence.
+
+The gate (`Decider.Decide`) is fail-open:
+- Any provider error, timeout, empty response, invalid JSON or invalid output
+  returns `notify` and records the failure reason (`error`, `timeout`, `empty`,
+  `invalid_output`).
+- A valid `notify` or `escalate` decision returns `notify`.
+- `suppress` is returned only when the output is fully valid, the band is `grey`,
+  no floor applied, and shadow mode is off.
+- Shadow mode returns the verdict for logging but always acts as `notify`.
+- A suppress verdict on a direct-send band, or with a floor applied, still
+  returns `notify` and records `band_not_grey` or `floor_applied`.
+
+No model call is made by this package. The verifier provider, timeout budget and
+logging of shadow verdicts are still missing. The synthetic replay in Phase 5
+uses the deterministic scorer and bands only, not the verifier.
 
 ## 7. Evaluation
 
@@ -143,11 +225,19 @@ The CI gate is deterministic: recorded scenario traces are replayed through dete
 | Release | Content |
 |---|---|
 | v0.7.0 | Firewall drop counters and an endpoint change counter; `METRICS_TOKEN` bearer auth for `/metrics` in addition to the admin-zone source check; Docker Compose stack with Prometheus, Alertmanager and Grafana on host networking with loopback-only listeners; alert rules for all five signals with thresholds still placeholders. Rules are matched by source and destination range, so `wg0.conf` generation is unchanged. No AI. |
-| v0.8.0 | Fault-injection scripts, recorded traces, deterministic CI gate, detectors and scoring for all five signals. |
-| Later | AI verifier in shadow mode, evaluation of the three systems, fine-tuning if needed. |
+| v0.7.1 | Observability fixes: removed `no-new-privileges` after container exec failures, made the rendered Alertmanager config readable by the container user, added `--check-running`, a runtime smoke test and a secrets bootstrap script. |
+| v0.7.2 | VPN opt-in for the three dashboards, admin-only dashboard links, `scripts/observability.sh`, and the corresponding docs and checks. |
+| Now (wardbell/scoring-phase2) | Implemented: host, service and WireGuard state metrics with placeholder alert rules and promtool tests; API denial and failed login counters; deterministic scoring package with embedded placeholder config, bands, floors, filters, confidence and strict validation; verifier input/output contract, fail-open gate and shadow mode; synthetic trace format, generator, replay command, golden baseline and CI workflow; docs updated. |
+| Still missing | The runtime Wardbell service that queries the Prometheus HTTP API and feeds the scorer; Alertmanager handoff and silence/notification wiring; the verifier model call, provider budget and shadow logging; real fault-injection scripts and recorded real traces; `young_peer` and always-on-silent inputs as metrics; SSH auth log metrics; per-peer firewall drops; any evaluation or fine-tuning. |
+| v0.8.0 | Fault-injection scripts, recorded real traces, model evaluation (prompted and fine-tuned) against the deterministic scorer, and threshold calibration from the recorded traces. |
+| Later | AI verifier in shadow mode on the gateway, evaluation of the three systems, fine-tuning if needed. |
 
 ## 10. Open questions
 
 - Which firewall rules to count exactly, and whether per-rule counters are enough to tell a scan from noise.
 - Which model to use for the prompted baseline.
 - Normal rates per rule: to be measured on the live server before choosing thresholds.
+- Whether the availability floor should stay in the default config, given that the availability weight of 10 cannot reach the grey band.
+- Whether the sleeping-laptop filter may use per-family counts only, or needs per-peer laptop flags in the window input.
+- Which metric should feed `young_peer`, and whether always-on-silent should become one combined metric.
+- Which verifier model and timeout budget to use, and how shadow verdicts are logged.
