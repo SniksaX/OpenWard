@@ -3,7 +3,11 @@
 // private keys, preshared keys or client configurations.
 package stats
 
-import "openward/src/types"
+import (
+	"time"
+
+	"openward/src/types"
+)
 
 // PeerSource lists the active peers from the database.
 type PeerSource interface {
@@ -25,6 +29,7 @@ type Peer struct {
 	LastHandshake int64
 	RX            uint64
 	TX            uint64
+	CreatedAt     time.Time
 }
 
 // Snapshot is a read-only view of the active peers.
@@ -68,6 +73,7 @@ func (c Collector) Snapshot() (Snapshot, error) {
 			IP:         peer.IPAddress,
 			Zone:       peer.NetworkRole,
 			DeviceType: peer.DeviceType,
+			CreatedAt:  peer.CreatedAt,
 		}
 		if stat, ok := byKey[peer.PublicKey]; ok {
 			row.Endpoint = stat.Endpoint
