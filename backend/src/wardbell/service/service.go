@@ -189,6 +189,19 @@ func baselineWindows(window time.Duration) (int, error) {
 	return int(baselineSpan / window), nil
 }
 
+// availableWindows floors a Prometheus history estimate to whole windows. The
+// service caps baseline_windows at min(configured, available) so a young
+// Prometheus does not make every signal look rare.
+func availableWindows(value float64) (int, error) {
+	if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+		return 0, errors.New("history windows must be finite and non-negative")
+	}
+	if value > maxWholeNumber {
+		value = maxWholeNumber
+	}
+	return int(math.Floor(value)), nil
+}
+
 func windowToken(window time.Duration) (string, error) {
 	if window < time.Second || window%time.Second != 0 {
 		return "", errors.New("WARDBELL_WINDOW must be a whole number of seconds")
@@ -446,6 +459,17 @@ func (s *Service) collectWindow(ctx context.Context) (wardbell.Window, error) {
 	windows, err := baselineWindows(s.cfg.Window)
 	if err != nil {
 		return wardbell.Window{}, err
+	}
+	historyValue, err := s.query(ctx, s.queries.History)
+	if err != nil {
+		return wardbell.Window{}, fmt.Errorf("history: %w", err)
+	}
+	available, err := availableWindows(historyValue)
+	if err != nil {
+		return wardbell.Window{}, fmt.Errorf("history: %w", err)
+	}
+	if available < windows {
+		windows = available
 	}
 	peersInvolved := make(map[string]int, len(cfg.FamilyOrder))
 	samples := 0

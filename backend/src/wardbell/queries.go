@@ -14,9 +14,12 @@ import (
 // QueryConfig holds the placeholder PromQL templates for each signal and
 // family. Templates use the placeholder token {{window}}.
 type QueryConfig struct {
-	Placeholders bool                     `json:"placeholders"`
-	Signals      map[string]SignalQueries `json:"signals"`
-	Families     map[string]FamilyQueries `json:"families"`
+	Placeholders bool `json:"placeholders"`
+	// History estimates how many complete windows of real Prometheus history
+	// exist in the 7d baseline, so baseline_windows can be capped.
+	History  string                   `json:"history"`
+	Signals  map[string]SignalQueries `json:"signals"`
+	Families map[string]FamilyQueries `json:"families"`
 }
 
 // SignalQueries are the instant queries for one signal and the placeholder
@@ -55,7 +58,7 @@ func DefaultQueries() (QueryConfig, error) {
 }
 
 func cloneQueries(q QueryConfig) QueryConfig {
-	out := QueryConfig{Placeholders: q.Placeholders}
+	out := QueryConfig{Placeholders: q.Placeholders, History: q.History}
 	out.Signals = make(map[string]SignalQueries, len(q.Signals))
 	for key, value := range q.Signals {
 		out.Signals[key] = value
@@ -92,6 +95,15 @@ func LoadQueries(data []byte) (QueryConfig, error) {
 func (q QueryConfig) Validate() error {
 	if !q.Placeholders {
 		return errors.New("wardbell: queries must declare placeholders true")
+	}
+	if strings.TrimSpace(q.History) == "" {
+		return errors.New("wardbell: history query is empty")
+	}
+	if !strings.Contains(q.History, "{{window}}") || !strings.Contains(q.History, "[7d]") {
+		return errors.New("wardbell: history query must use [7d] and the {{window}} placeholder")
+	}
+	if err := validateQuery(q.History, "history", "history"); err != nil {
+		return err
 	}
 	cfg, err := DefaultConfig()
 	if err != nil {
