@@ -20,6 +20,7 @@ type Peer struct {
 	Name          string
 	IP            string
 	Zone          types.NetworkRole
+	DeviceType    types.DeviceType
 	Endpoint      string
 	LastHandshake int64
 	RX            uint64
@@ -63,9 +64,10 @@ func (c Collector) Snapshot() (Snapshot, error) {
 
 	for _, peer := range peers {
 		row := Peer{
-			Name: peer.Name,
-			IP:   peer.IPAddress,
-			Zone: peer.NetworkRole,
+			Name:       peer.Name,
+			IP:         peer.IPAddress,
+			Zone:       peer.NetworkRole,
+			DeviceType: peer.DeviceType,
 		}
 		if stat, ok := byKey[peer.PublicKey]; ok {
 			row.Endpoint = stat.Endpoint

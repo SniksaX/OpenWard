@@ -2,6 +2,12 @@
 
 All notable changes to OpenWard are documented in this file.
 
+## Unreleased
+
+### Added
+
+- Host metrics for memory, load, CPU, disk and inode usage, uptime, conntrack, file descriptors, NIC counters, service state, WireGuard config sync state, peer always-on and peer endpoint info.
+
 ## 0.7.2 - 2026-12-12
 
 ### Added

@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"openward/src/db"
 	"openward/src/firewall"
+	"openward/src/host"
 	"openward/src/hostcmd"
 	"openward/src/mcpserver"
 	"openward/src/middlewares"
 	"openward/src/routers"
+	"openward/src/services"
 	"openward/src/utils"
 	"os"
 	"time"
@@ -52,6 +54,7 @@ func main() {
 	router := routers.CreateRouter(myDB)
 	router.RegisterRouter()
 	router.Metrics.Register(firewall.NewCollector(hostcmd.ExecRunner{}))
+	registerHostMetrics(router, myDB)
 	startMCP(myDB)
 
 	srv := newHTTPServer(middlewares.CORS(router.RouterMux))
@@ -59,6 +62,30 @@ func main() {
 	if err := srv.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// registerHostMetrics registers the host, service and WireGuard state
+// collectors on the private metrics registry.
+func registerHostMetrics(router *routers.TypeRouter, app *db.AppDB) {
+	router.Metrics.Register(host.NewProcCollector(host.ProcOptions{}))
+	router.Metrics.Register(host.NewDiskCollector(host.DiskOptions{Mounts: host.MountsFromEnv(os.Getenv)}))
+	serviceCollector, err := host.NewServiceCollector(hostcmd.ExecRunner{}, host.DefaultServiceUnits)
+	if err != nil {
+		log.Printf("host service metrics disabled: %v", err)
+	} else {
+		router.Metrics.Register(serviceCollector)
+	}
+	peerService := services.NewPeerService(app.Peers)
+	router.Metrics.Register(host.NewWGStateCollector(
+		func() (int, error) {
+			peers, err := app.Peers.GetActivePeers()
+			return len(peers), err
+		},
+		func() (int, error) {
+			live, err := peerService.LivePeerStats()
+			return len(live), err
+		},
+	))
 }
 
 // startMCP starts the optional read-only MCP server. Any configuration or bind

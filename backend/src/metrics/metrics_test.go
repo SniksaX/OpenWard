@@ -243,3 +243,97 @@ func TestDatabaseErrorSetsScrapeFailure(t *testing.T) {
 		t.Fatal("openward_peers_active must not be served when the database fails")
 	}
 }
+
+func TestAlwaysOnValue(t *testing.T) {
+	tests := []struct {
+		name       string
+		deviceType types.DeviceType
+		want       float64
+	}{
+		{name: "server", deviceType: types.Server, want: 1},
+		{name: "desktop", deviceType: types.Desktop, want: 1},
+		{name: "mobile", deviceType: types.Mobile, want: 0},
+		{name: "unknown", deviceType: types.DeviceType("pager"), want: 0},
+		{name: "empty", deviceType: "", want: 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := alwaysOnValue(tc.deviceType); got != tc.want {
+				t.Fatalf("alwaysOnValue(%q) = %v, want %v", tc.deviceType, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPeerAlwaysOn(t *testing.T) {
+	peers := []types.Peer{
+		{Name: "srv", IPAddress: "10.200.200.16", PublicKey: "pk-srv", NetworkRole: types.RoleHiddenServer, DeviceType: types.Server},
+		{Name: "desk", IPAddress: "10.200.200.2", PublicKey: "pk-desk", NetworkRole: types.RoleAdmin, DeviceType: types.Desktop},
+		{Name: "mob", IPAddress: "10.200.200.100", PublicKey: "pk-mob", NetworkRole: types.RoleEmployee, DeviceType: types.Mobile},
+		{Name: "legacy", IPAddress: "10.200.200.200", PublicKey: "pk-legacy", NetworkRole: types.RoleGuest},
+	}
+	m := newTestMetrics(peers, nil, errors.New("wgctrl unavailable"))
+
+	families := gatherFamilies(t, m)
+	family, ok := families["openward_peer_always_on"]
+	if !ok {
+		t.Fatal("openward_peer_always_on family missing")
+	}
+	if len(family.GetMetric()) != len(peers) {
+		t.Fatalf("always_on series = %d, want %d", len(family.GetMetric()), len(peers))
+	}
+	want := map[string]float64{"srv": 1, "desk": 1, "mob": 0, "legacy": 0}
+	for _, metric := range family.GetMetric() {
+		name := labelValue(metric, "peer")
+		if got := metric.GetGauge().GetValue(); got != want[name] {
+			t.Fatalf("always_on[%q] = %v, want %v", name, got, want[name])
+		}
+		if labelValue(metric, "zone") == "" {
+			t.Fatalf("always_on[%q] has no zone label", name)
+		}
+		if len(metric.GetLabel()) != 2 {
+			t.Fatalf("always_on[%q] labels = %v, want peer and zone only", name, metric.GetLabel())
+		}
+	}
+}
+
+func TestPeerEndpointInfo(t *testing.T) {
+	peers := []types.Peer{
+		{Name: "alpha", IPAddress: "10.200.200.2", PublicKey: "pk-alpha", NetworkRole: types.RoleAdmin, DeviceType: types.Desktop},
+		{Name: "beta", IPAddress: "10.200.200.100", PublicKey: "pk-beta", NetworkRole: types.RoleEmployee, DeviceType: types.Mobile},
+	}
+	live := []types.LivePeerStats{
+		{PublicKey: "pk-alpha", Endpoint: "203.0.113.7:51820"},
+		{PublicKey: "pk-beta", Endpoint: ""},
+	}
+	m := newTestMetrics(peers, live, nil)
+
+	family, ok := gatherFamilies(t, m)["openward_peer_endpoint_info"]
+	if !ok {
+		t.Fatal("openward_peer_endpoint_info family missing")
+	}
+	if len(family.GetMetric()) != 1 {
+		t.Fatalf("endpoint_info series = %d, want 1", len(family.GetMetric()))
+	}
+	metric := family.GetMetric()[0]
+	if got := metric.GetGauge().GetValue(); got != 1 {
+		t.Fatalf("endpoint_info value = %v, want 1", got)
+	}
+	if got := labelValue(metric, "peer"); got != "alpha" {
+		t.Fatalf("endpoint_info peer = %q, want alpha", got)
+	}
+	if got := labelValue(metric, "zone"); got != "admin" {
+		t.Fatalf("endpoint_info zone = %q, want admin", got)
+	}
+	if got := labelValue(metric, "endpoint"); got != "203.0.113.7:51820" {
+		t.Fatalf("endpoint_info endpoint = %q, want 203.0.113.7:51820", got)
+	}
+	if len(metric.GetLabel()) != 3 {
+		t.Fatalf("endpoint_info labels = %v, want peer, zone and endpoint", metric.GetLabel())
+	}
+
+	failed := newTestMetrics(peers, nil, errors.New("wgctrl unavailable"))
+	if _, ok := gatherFamilies(t, failed)["openward_peer_endpoint_info"]; ok {
+		t.Fatal("endpoint_info must not be served when live stats fail")
+	}
+}
