@@ -1,0 +1,79 @@
+package wardbell
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestDefaultConfigIsValid(t *testing.T) {
+	cfg, err := LoadConfig(defaultConfigJSON)
+	if err != nil {
+		t.Fatalf("LoadConfig(default): %v", err)
+	}
+	if len(cfg.FamilyOrder) != 6 {
+		t.Fatalf("families = %d, want 6", len(cfg.FamilyOrder))
+	}
+	sum := 0.0
+	for _, family := range cfg.FamilyOrder {
+		sum += cfg.Weights[family]
+	}
+	if sum != 100 {
+		t.Fatalf("weight sum = %v, want 100", sum)
+	}
+}
+
+func TestLoadConfigRejectsStrictJSON(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+	}{
+		{name: "unknown field", raw: strings.Replace(string(defaultConfigJSON), "{", `{"unknown": true,`, 1)},
+		{name: "invalid json", raw: "{"},
+		{name: "trailing data", raw: string(defaultConfigJSON) + " {}"},
+		{name: "empty", raw: ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := LoadConfig([]byte(tc.raw)); err == nil {
+				t.Fatal("LoadConfig() error = nil, want error")
+			}
+		})
+	}
+}
+
+func TestConfigValidationFailures(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*Config)
+	}{
+		{name: "placeholders false", mutate: func(c *Config) { c.Placeholders = false }},
+		{name: "weights do not sum to 100", mutate: func(c *Config) { c.Weights["isolation_breach"] = 34 }},
+		{name: "negative weight", mutate: func(c *Config) { c.Weights["lateral"] = -20 }},
+		{name: "zero weight", mutate: func(c *Config) { c.Weights["host_stress"] = 0 }},
+		{name: "duplicate signal", mutate: func(c *Config) { c.Families["lateral"] = append(c.Families["lateral"], "mirror_drop_server_to_admin") }},
+		{name: "missing scale", mutate: func(c *Config) { delete(c.Scales, "rx_spike") }},
+		{name: "unknown scale", mutate: func(c *Config) { c.Scales["bogus"] = 1 }},
+		{name: "non-positive scale", mutate: func(c *Config) { c.Scales["rx_spike"] = 0 }},
+		{name: "family order mismatch", mutate: func(c *Config) { c.FamilyOrder = c.FamilyOrder[:5] }},
+		{name: "zero saturation", mutate: func(c *Config) { c.SaturationK = 0 }},
+		{name: "bad band order", mutate: func(c *Config) { c.Bands.GreyBelow = c.Bands.IgnoreBelow }},
+		{name: "unknown floor family", mutate: func(c *Config) { c.Floors[0].Family = "bogus" }},
+		{name: "unknown floor band", mutate: func(c *Config) { c.Floors[0].Band = "page" }},
+		{name: "duplicate floor", mutate: func(c *Config) { c.Floors = append(c.Floors, c.Floors[0]) }},
+		{name: "missing isolation floor", mutate: func(c *Config) { c.Floors = c.Floors[1:] }},
+		{name: "confidence weights do not sum to 1", mutate: func(c *Config) { c.Confidence.DurationWeight = 0.9 }},
+		{name: "zero confidence full", mutate: func(c *Config) { c.Confidence.PeersFull = 0 }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := DefaultConfig()
+			if err != nil {
+				t.Fatalf("DefaultConfig: %v", err)
+			}
+			tc.mutate(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatal("Validate() error = nil, want error")
+			}
+		})
+	}
+}
