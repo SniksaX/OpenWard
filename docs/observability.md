@@ -252,6 +252,29 @@ curl -s http://127.0.0.1:9090/api/v1/targets | grep -o '"health":"up"'
 
 Expected output: `"health":"up"`.
 
+## Wardbell host metrics
+
+The backend also exposes numeric host and WireGuard state for the future
+Wardbell scorer. Mounts come from `HOST_METRICS_MOUNTS` (comma separated,
+default `/`); NIC interfaces are `wg0` and `WG_EGRESS_IFACE` (default `ens3`).
+
+| Metric | What it is for |
+|---|---|
+| `openward_host_memory_total_bytes`, `openward_host_memory_available_bytes`, `openward_host_swap_used_bytes` | Memory pressure context. |
+| `openward_host_load1`, `openward_host_load5`, `openward_host_load15` | Load average context. |
+| `openward_host_cpu_seconds_total{mode}` | CPU time for `user`, `system`, `iowait`, `idle` and `steal`; use rates. |
+| `openward_host_disk_used_ratio{mount}`, `openward_host_inodes_used_ratio{mount}` | Disk and inode pressure on the allowlisted mounts. |
+| `openward_host_uptime_seconds`, `openward_host_boot_time_seconds` | Uptime and reboot detection. |
+| `openward_host_conntrack_entries`, `openward_host_conntrack_max` | Conntrack table pressure; omitted when the conntrack files are absent. |
+| `openward_host_fds_allocated`, `openward_host_fds_max` | File descriptor pressure. |
+| `openward_host_nic_receive_bytes_total`, `openward_host_nic_transmit_bytes_total`, `openward_host_nic_receive_errors_total`, `openward_host_nic_transmit_errors_total`, `openward_host_nic_receive_dropped_total`, `openward_host_nic_transmit_dropped_total` | NIC counters for `wg0` and the egress interface. |
+| `openward_service_up{unit}` | 1 when an allowlisted unit (`openward`, `wg-quick@wg0`, `nginx`) is active, else 0. |
+| `openward_peer_always_on{peer,zone}` | 1 for server and desktop devices, 0 for mobile and unknown device types. |
+| `openward_peer_endpoint_info{peer,zone,endpoint}` | Current endpoint, value 1; omitted when the endpoint is empty. |
+| `openward_wg_config_sync_success`, `openward_wg_config_last_sync_timestamp_seconds` | Outcome and Unix time of the last `wg0.conf` sync attempt. |
+| `openward_wg_peers_db_active`, `openward_wg_peers_kernel` | Active peers in the database and in the WireGuard kernel state, so a mismatch is visible. |
+| `openward_host_scrape_success`, `openward_host_disk_scrape_success`, `openward_service_scrape_success`, `openward_wg_config_scrape_success` | Whether each new collector scraped successfully (1) or not (0). |
+
 ## Troubleshooting
 
 | Symptom | Fix |
