@@ -37,6 +37,9 @@ func TestQueryValidationFailures(t *testing.T) {
 		mutate func(*QueryConfig)
 	}{
 		{name: "placeholders false", mutate: func(q *QueryConfig) { q.Placeholders = false }},
+		{name: "empty history", mutate: func(q *QueryConfig) { q.History = "" }},
+		{name: "history without window", mutate: func(q *QueryConfig) { q.History = "count_over_time(up[7d])" }},
+		{name: "history without 7d", mutate: func(q *QueryConfig) { q.History = "count_over_time(up[7d:{{window}}])" }},
 		{name: "missing signal", mutate: func(q *QueryConfig) { delete(q.Signals, "service_down") }},
 		{name: "extra signal", mutate: func(q *QueryConfig) {
 			q.Signals["bogus"] = SignalQueries{Value: "1", BaselineMedian: "1", FiresInBaseline: "1", BaselineWindows: 1}

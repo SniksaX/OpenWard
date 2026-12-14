@@ -81,6 +81,7 @@ func newFakePrometheus(t *testing.T) (*httptest.Server, *fakePrometheus, *wardbe
 		fake.responses[wardbell.RenderQuery(family.PeersInvolved, "15m")] = "1"
 		fake.responses[wardbell.RenderQuery(family.Samples, "15m")] = "15"
 	}
+	fake.responses[wardbell.RenderQuery(queries.History, "15m")] = "672"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/query" {
 			http.NotFound(w, r)
@@ -617,7 +618,8 @@ func TestBaselineWindowsFromWindow(t *testing.T) {
 				}
 			}
 
-			promServer, _, queryConfig := newFakePrometheus(t)
+			promServer, prom, queryConfig := newFakePrometheus(t)
+			prom.setQuery(queryConfig.History, tc.token, "100000")
 			amServer, _ := newFakeAlertmanager(t)
 			clock := &testClock{now: time.Unix(1700000000, 0)}
 			svc := newTestService(t, promServer.URL, amServer.URL, clock, func(c *Config) {
@@ -640,5 +642,44 @@ func TestBaselineWindowsFromWindow(t *testing.T) {
 	}
 	if _, err := baselineWindows(11 * time.Minute); err == nil {
 		t.Fatal("baselineWindows(11m) error = nil, want non-dividing window error")
+	}
+}
+
+func TestBaselineWindowsCappedByAvailableHistory(t *testing.T) {
+	svc, prom, _, queries, _ := newFixtures(t)
+	prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+	baseline := func() int {
+		t.Helper()
+		window, err := svc.collectWindow(context.Background())
+		if err != nil {
+			t.Fatalf("collectWindow: %v", err)
+		}
+		for _, signal := range window.Signals {
+			if signal.BaselineWindows != window.Signals[0].BaselineWindows {
+				t.Fatalf("inconsistent baseline windows: %+v", window.Signals)
+			}
+		}
+		return window.Signals[0].BaselineWindows
+	}
+	step := func(value string, want int) {
+		t.Helper()
+		prom.setQuery(queries.History, "15m", value)
+		if got := baseline(); got != want {
+			t.Fatalf("history %q baseline windows = %d, want %d", value, got, want)
+		}
+	}
+	step("672", 672)
+	step("9999", 672)
+	step("10", 10)
+	step("10.9", 10)
+	step("0", 0)
+
+	// With no usable history the capped baseline makes every signal score 0.
+	decision, err := svc.Once(context.Background())
+	if err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	if decision.Band != wardbell.BandIgnore || decision.Score != 0 || decision.FloorApplied {
+		t.Fatalf("no-history decision = %+v, want zero score and ignore", decision)
 	}
 }
