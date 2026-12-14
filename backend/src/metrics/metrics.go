@@ -82,6 +82,8 @@ type peerCollector struct {
 	now       func() time.Time
 
 	peersActive   *prometheus.Desc
+	alwaysOn      *prometheus.Desc
+	endpointInfo  *prometheus.Desc
 	handshakeAge  *prometheus.Desc
 	receiveBytes  *prometheus.Desc
 	transmitBytes *prometheus.Desc
@@ -117,12 +119,24 @@ func newPeerCollector(collector stats.Collector) *peerCollector {
 			"Whether the live WireGuard stats were read successfully.",
 			nil, nil,
 		),
+		alwaysOn: prometheus.NewDesc(
+			"openward_peer_always_on",
+			"Whether a peer's device type is expected to stay online (1) or may sleep (0).",
+			[]string{"peer", "zone"}, nil,
+		),
+		endpointInfo: prometheus.NewDesc(
+			"openward_peer_endpoint_info",
+			"Current WireGuard endpoint for an active peer; the value is 1 and the endpoint is the label.",
+			[]string{"peer", "zone", "endpoint"}, nil,
+		),
 	}
 }
 
 // Describe implements prometheus.Collector.
 func (c *peerCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.peersActive
+	ch <- c.alwaysOn
+	ch <- c.endpointInfo
 	ch <- c.handshakeAge
 	ch <- c.receiveBytes
 	ch <- c.transmitBytes
@@ -155,6 +169,9 @@ func (c *peerCollector) Collect(ch chan<- prometheus.Metric) {
 	for _, zone := range allZones {
 		ch <- prometheus.MustNewConstMetric(c.peersActive, prometheus.GaugeValue, counts[zone], string(zone))
 	}
+	for _, peer := range snapshot.Peers {
+		ch <- prometheus.MustNewConstMetric(c.alwaysOn, prometheus.GaugeValue, alwaysOnValue(peer.DeviceType), peer.Name, string(peer.Zone))
+	}
 
 	if !snapshot.LiveStatsOK {
 		return
@@ -172,5 +189,20 @@ func (c *peerCollector) Collect(ch chan<- prometheus.Metric) {
 		}
 		ch <- prometheus.MustNewConstMetric(c.receiveBytes, prometheus.CounterValue, float64(peer.RX), labels...)
 		ch <- prometheus.MustNewConstMetric(c.transmitBytes, prometheus.CounterValue, float64(peer.TX), labels...)
+		if peer.Endpoint != "" {
+			ch <- prometheus.MustNewConstMetric(c.endpointInfo, prometheus.GaugeValue, 1, peer.Name, string(peer.Zone), peer.Endpoint)
+		}
+	}
+}
+
+// alwaysOnValue reports whether a device type is expected to stay online.
+// Server and desktop devices are treated as non-sleeping; mobile and unknown
+// device types may sleep.
+func alwaysOnValue(deviceType types.DeviceType) float64 {
+	switch deviceType {
+	case types.Server, types.Desktop:
+		return 1
+	default:
+		return 0
 	}
 }
