@@ -1,0 +1,69 @@
+package wardbell
+
+import "encoding/json"
+
+// Signal is one typed observation for a window. Intensity is derived by the
+// scorer from Value, BaselineMedian and the configured per-signal scale.
+type Signal struct {
+	ID              string  `json:"id"`
+	Value           float64 `json:"value"`
+	BaselineMedian  float64 `json:"baseline_median"`
+	FiresInBaseline int     `json:"fires_in_baseline"`
+	BaselineWindows int     `json:"baseline_windows"`
+}
+
+// Context carries the known-harmless hints and local time for a window.
+type Context struct {
+	MaintenanceWindow bool `json:"maintenance_window"`
+	SleepingLaptops   int  `json:"sleeping_laptops"`
+	HourLocal         int  `json:"hour_local"`
+	Weekday           int  `json:"weekday"`
+}
+
+// Window is the input for one scoring window.
+type Window struct {
+	Minutes         int            `json:"minutes"`
+	Signals         []Signal       `json:"signals"`
+	PeersInvolved   map[string]int `json:"peers_involved"`
+	DurationSeconds int            `json:"duration_seconds"`
+	Samples         int            `json:"samples"`
+	Context         Context        `json:"context"`
+}
+
+// SignalScore is the scored form of one observed signal.
+type SignalScore struct {
+	ID        string  `json:"id"`
+	Idf       float64 `json:"idf"`
+	Intensity float64 `json:"intensity"`
+}
+
+// FamilyScore is the scored form of one family.
+type FamilyScore struct {
+	ID      string        `json:"id"`
+	X       float64       `json:"x"`
+	Score   float64       `json:"score"`
+	Signals []SignalScore `json:"signals"`
+}
+
+// FilterApplication reports one harmless-cause filter and what it suppressed.
+type FilterApplication struct {
+	ID       string   `json:"id"`
+	Families []string `json:"families"`
+	Signals  []string `json:"signals"`
+}
+
+// Output is the deterministic scoring result.
+type Output struct {
+	Score        float64             `json:"score"`
+	Confidence   float64             `json:"confidence"`
+	Band         string              `json:"band"`
+	FloorApplied bool                `json:"floor_applied"`
+	Families     []FamilyScore       `json:"families"`
+	Filters      []FilterApplication `json:"filters"`
+}
+
+// JSON renders the output deterministically. Slices are in config order and no
+// maps are present, so the same input produces byte-identical output.
+func (o Output) JSON() ([]byte, error) {
+	return json.Marshal(o)
+}
