@@ -47,9 +47,14 @@ func TestQueryValidationFailures(t *testing.T) {
 			v.Value = "up[{{range}}]"
 			q.Signals["service_down"] = v
 		}},
-		{name: "zero baseline windows", mutate: func(q *QueryConfig) {
+		{name: "baseline query without window step", mutate: func(q *QueryConfig) {
 			v := q.Signals["service_down"]
-			v.BaselineWindows = 0
+			v.BaselineMedian = "quantile_over_time(0.5, (1)[7d:5m])"
+			q.Signals["service_down"] = v
+		}},
+		{name: "fires query without window step", mutate: func(q *QueryConfig) {
+			v := q.Signals["service_down"]
+			v.FiresInBaseline = "count_over_time(((1) > 0)[7d:5m])"
 			q.Signals["service_down"] = v
 		}},
 		{name: "missing family", mutate: func(q *QueryConfig) { delete(q.Families, "host_stress") }},
@@ -92,5 +97,19 @@ func TestSummaryFromScoreMatchesVerifierSummary(t *testing.T) {
 	}
 	if got, want := SummaryFromScore(window, output), input.Summary(); got != want {
 		t.Fatalf("SummaryFromScore = %q, want %q", got, want)
+	}
+}
+
+func TestLoadQueriesRejectsDuplicateSignalIDs(t *testing.T) {
+	entry := `{"value":"1","baseline_median":"quantile_over_time(0.5, (1)[7d:{{window}}])","fires_in_baseline":"count_over_time(((1) > 0)[7d:{{window}}])"}`
+	raw := `{"placeholders":true,"signals":{"service_down":` + entry + `,"service_down":` + entry + `},"families":{}}`
+	_, err := LoadQueries([]byte(raw))
+	if err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("LoadQueries duplicate signal key error = %v, want duplicate error", err)
+	}
+	raw = `{"placeholders":true,"signals":{},"families":{"lateral":{"peers_involved":"1","samples":"1"},"lateral":{"peers_involved":"1","samples":"1"}}}`
+	_, err = LoadQueries([]byte(raw))
+	if err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("LoadQueries duplicate family key error = %v, want duplicate error", err)
 	}
 }

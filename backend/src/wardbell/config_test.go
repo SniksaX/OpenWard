@@ -51,6 +51,7 @@ func TestConfigValidationFailures(t *testing.T) {
 		{name: "negative weight", mutate: func(c *Config) { c.Weights["lateral"] = -20 }},
 		{name: "zero weight", mutate: func(c *Config) { c.Weights["host_stress"] = 0 }},
 		{name: "duplicate signal", mutate: func(c *Config) { c.Families["lateral"] = append(c.Families["lateral"], "mirror_drop_server_to_admin") }},
+		{name: "duplicate signal in same family", mutate: func(c *Config) { c.Families["lateral"] = append(c.Families["lateral"], "lateral_drop_guest_to_all") }},
 		{name: "missing scale", mutate: func(c *Config) { delete(c.Scales, "rx_spike") }},
 		{name: "unknown scale", mutate: func(c *Config) { c.Scales["bogus"] = 1 }},
 		{name: "non-positive scale", mutate: func(c *Config) { c.Scales["rx_spike"] = 0 }},
@@ -78,5 +79,19 @@ func TestConfigValidationFailures(t *testing.T) {
 				t.Fatal("Validate() error = nil, want error")
 			}
 		})
+	}
+}
+
+func TestLoadConfigRejectsDuplicateJSONKeys(t *testing.T) {
+	raw := string(defaultConfigJSON)
+	marker := `"scales": {`
+	index := strings.Index(raw, marker)
+	if index < 0 {
+		t.Fatal("embedded config has no scales section")
+	}
+	modified := raw[:index+len(marker)] + "\n    \"mirror_drop_server_to_admin\": 999," + raw[index+len(marker):]
+	_, err := LoadConfig([]byte(modified))
+	if err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("LoadConfig duplicate scales key error = %v, want duplicate error", err)
 	}
 }

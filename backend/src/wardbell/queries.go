@@ -69,6 +69,9 @@ func cloneQueries(q QueryConfig) QueryConfig {
 
 // LoadQueries decodes strict JSON and validates it against config.json.
 func LoadQueries(data []byte) (QueryConfig, error) {
+	if err := rejectDuplicateKeys(data, "signals", "families"); err != nil {
+		return QueryConfig{}, err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	var queries QueryConfig
@@ -117,8 +120,11 @@ func (q QueryConfig) Validate() error {
 		if err := validateQuery(queries.FiresInBaseline, "fires_in_baseline", id); err != nil {
 			return err
 		}
-		if queries.BaselineWindows <= 0 {
-			return fmt.Errorf("wardbell: signal %q baseline_windows must be positive", id)
+		if !strings.Contains(queries.BaselineMedian, "[7d:{{window}}]") {
+			return fmt.Errorf("wardbell: signal %q baseline_median must use the [7d:{{window}}] subquery step", id)
+		}
+		if !strings.Contains(queries.FiresInBaseline, "[7d:{{window}}]") {
+			return fmt.Errorf("wardbell: signal %q fires_in_baseline must use the [7d:{{window}}] subquery step", id)
 		}
 	}
 	for id := range q.Signals {

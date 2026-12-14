@@ -103,6 +103,9 @@ func cloneConfig(c Config) Config {
 
 // LoadConfig decodes strict JSON and validates the configuration.
 func LoadConfig(data []byte) (Config, error) {
+	if err := rejectDuplicateKeys(data, "scales", "families", "weights"); err != nil {
+		return Config{}, err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	var cfg Config

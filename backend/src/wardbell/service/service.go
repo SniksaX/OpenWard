@@ -46,6 +46,12 @@ const (
 	PlaceholderTopFamilies = 3
 	// maxWholeNumber bounds integer query results.
 	maxWholeNumber = 1e9
+	// baselineSpan is the placeholder 7d baseline span; baseline_windows is
+	// computed as baselineSpan / window so the subquery step equals window.
+	baselineSpan = 7 * 24 * time.Hour
+	// activeModeEnabled is false until a real verifier exists. Flip it to true
+	// when the verifier can suppress safely; until then active is rejected.
+	activeModeEnabled = false
 )
 
 // Mode is the service mode.
@@ -144,8 +150,15 @@ func validateConfig(cfg Config) error {
 	if _, err := windowToken(cfg.Window); err != nil {
 		return err
 	}
+	if _, err := baselineWindows(cfg.Window); err != nil {
+		return err
+	}
 	switch cfg.Mode {
-	case ModeOff, ModeShadow, ModeActive:
+	case ModeOff, ModeShadow:
+	case ModeActive:
+		if !activeModeEnabled {
+			return errors.New("WARDBELL_MODE=active is disabled until a real verifier exists; use off or shadow")
+		}
 	default:
 		return fmt.Errorf("WARDBELL_MODE must be off, shadow or active, got %q", cfg.Mode)
 	}
@@ -164,6 +177,16 @@ func validateHTTPURL(name, raw string) error {
 		return fmt.Errorf("%s must include a host", name)
 	}
 	return nil
+}
+
+// baselineWindows returns the placeholder baseline window count for a window.
+// The window must divide the 7d baseline span so the subquery step equals the
+// window and count_over_time cannot exceed the count.
+func baselineWindows(window time.Duration) (int, error) {
+	if window <= 0 || baselineSpan%window != 0 {
+		return 0, errors.New("WARDBELL_WINDOW must divide the 7d baseline")
+	}
+	return int(baselineSpan / window), nil
 }
 
 func windowToken(window time.Duration) (string, error) {
@@ -420,6 +443,10 @@ func (s *Service) collectWindow(ctx context.Context) (wardbell.Window, error) {
 	if err != nil {
 		return wardbell.Window{}, err
 	}
+	windows, err := baselineWindows(s.cfg.Window)
+	if err != nil {
+		return wardbell.Window{}, err
+	}
 	peersInvolved := make(map[string]int, len(cfg.FamilyOrder))
 	samples := 0
 	for _, family := range cfg.FamilyOrder {
@@ -466,15 +493,15 @@ func (s *Service) collectWindow(ctx context.Context) (wardbell.Window, error) {
 			if err != nil {
 				return wardbell.Window{}, fmt.Errorf("signal %q fires_in_baseline: %w", id, err)
 			}
-			if fires > queries.BaselineWindows {
-				return wardbell.Window{}, fmt.Errorf("signal %q fires %d exceeds baseline_windows %d", id, fires, queries.BaselineWindows)
+			if fires > windows {
+				return wardbell.Window{}, fmt.Errorf("signal %q fires %d exceeds baseline_windows %d", id, fires, windows)
 			}
 			signals = append(signals, wardbell.Signal{
 				ID:              id,
 				Value:           value,
 				BaselineMedian:  baseline,
 				FiresInBaseline: fires,
-				BaselineWindows: queries.BaselineWindows,
+				BaselineWindows: windows,
 			})
 		}
 	}
@@ -739,7 +766,7 @@ func normalAlert(window wardbell.Window, output wardbell.Output) (map[string]str
 func selfFailureAlert() (map[string]string, map[string]string) {
 	labels := map[string]string{
 		"alertname": "WardbellSelfFailure",
-		"severity":  "critical",
+		"severity":  "warning",
 		"family":    "self",
 		"band":      "fail_open",
 	}

@@ -317,7 +317,7 @@ func TestTickPrometheusFailureSelfAlert(t *testing.T) {
 				t.Fatalf("decision = %+v, want posted self-failure", decision)
 			}
 			alert := am.last(t)
-			if alert.Labels["alertname"] != "WardbellSelfFailure" || alert.Labels["family"] != "self" || alert.Labels["band"] != "fail_open" || alert.Labels["severity"] != "critical" {
+			if alert.Labels["alertname"] != "WardbellSelfFailure" || alert.Labels["family"] != "self" || alert.Labels["band"] != "fail_open" || alert.Labels["severity"] != "warning" {
 				t.Fatalf("self-failure labels = %v", alert.Labels)
 			}
 			if alert.Annotations["fail_open"] != "1" {
@@ -411,20 +411,14 @@ func TestShadowNeverSuppresses(t *testing.T) {
 		t.Fatalf("shadow posts = %d, want 1", am.count())
 	}
 
-	active, prom2, queries2 := newFakePrometheus(t)
-	_ = prom2
-	prom2.setSignal(queries2, "lateral_drop_guest_to_all", "value", "10")
-	amServer2, am2 := newFakeAlertmanager(t)
-	svc2 := newTestService(t, active.URL, amServer2.URL, clock, func(c *Config) {
-		c.Mode = ModeActive
-		c.Verifier = staticVerifier{raw: suppress}
-	})
-	decision2, err := svc2.Tick(context.Background())
-	if err != nil {
-		t.Fatalf("active Tick: %v", err)
+	// Suppression is reachable only through the Decider, never from the
+	// service: active mode is rejected at startup until a real verifier exists.
+	proof := wardbell.Decider{Band: wardbell.BandGrey}.Decide(suppress, nil, false)
+	if proof.Action != wardbell.ActionSuppress {
+		t.Fatalf("direct Decider suppress = %+v, want suppress", proof)
 	}
-	if decision2.Action != "suppress" || decision2.Posted || am2.count() != 0 {
-		t.Fatalf("active decision = %+v, posts = %d; want suppress without posting", decision2, am2.count())
+	if _, err := New(Config{Mode: ModeActive, PrometheusURL: promServer.URL, AlertmanagerURL: amServer.URL}); err == nil {
+		t.Fatal("active mode must be rejected by the service until a real verifier exists")
 	}
 }
 
@@ -530,14 +524,18 @@ func TestConfigFromEnvValidation(t *testing.T) {
 		"WARDBELL_ALERTMANAGER_URL": "http://127.0.0.1:9999",
 		"WARDBELL_INTERVAL":         "30s",
 		"WARDBELL_WINDOW":           "5m",
-		"WARDBELL_MODE":             "active",
+		"WARDBELL_MODE":             "shadow",
 		"WARDBELL_MAINTENANCE":      "on",
 	}))
 	if err != nil {
 		t.Fatalf("ConfigFromEnv custom: %v", err)
 	}
-	if cfg.Interval != 30*time.Second || cfg.Window != 5*time.Minute || cfg.Mode != ModeActive || !cfg.MaintenanceWindow {
+	if cfg.Interval != 30*time.Second || cfg.Window != 5*time.Minute || cfg.Mode != ModeShadow || !cfg.MaintenanceWindow {
 		t.Fatalf("custom config = %+v", cfg)
+	}
+	_, err = ConfigFromEnv(env(map[string]string{"WARDBELL_MODE": "active"}))
+	if err == nil || !strings.Contains(err.Error(), "disabled until a real verifier exists") {
+		t.Fatalf("active mode error = %v, want disabled-until-verifier error", err)
 	}
 	invalid := []map[string]string{
 		{"WARDBELL_PROMETHEUS_URL": "ftp://127.0.0.1:9090"},
@@ -548,6 +546,8 @@ func TestConfigFromEnvValidation(t *testing.T) {
 		{"WARDBELL_WINDOW": "1500ms"},
 		{"WARDBELL_WINDOW": "0s"},
 		{"WARDBELL_MODE": "page"},
+		{"WARDBELL_MODE": "active"},
+		{"WARDBELL_WINDOW": "11m"},
 		{"WARDBELL_MAINTENANCE": "maybe"},
 	}
 	for _, values := range invalid {
@@ -580,5 +580,65 @@ func TestServePrintsJSONLines(t *testing.T) {
 	}
 	if am.count() == 0 {
 		t.Fatal("serve did not post to Alertmanager")
+	}
+}
+
+func TestBaselineWindowsFromWindow(t *testing.T) {
+	cases := []struct {
+		window time.Duration
+		token  string
+		want   int
+	}{
+		{window: 5 * time.Minute, token: "5m", want: 2016},
+		{window: 15 * time.Minute, token: "15m", want: 672},
+		{window: 30 * time.Minute, token: "30m", want: 336},
+	}
+	queries, err := wardbell.DefaultQueries()
+	if err != nil {
+		t.Fatalf("DefaultQueries: %v", err)
+	}
+	for _, tc := range cases {
+		t.Run(tc.token, func(t *testing.T) {
+			got, err := baselineWindows(tc.window)
+			if err != nil {
+				t.Fatalf("baselineWindows(%v): %v", tc.window, err)
+			}
+			if got != tc.want {
+				t.Fatalf("baselineWindows(%v) = %d, want %d", tc.window, got, tc.want)
+			}
+			for _, id := range []string{"service_down", "mirror_drop_server_to_admin"} {
+				median := wardbell.RenderQuery(queries.Signals[id].BaselineMedian, tc.token)
+				if !strings.Contains(median, "[7d:"+tc.token+"]") {
+					t.Fatalf("signal %q baseline_median = %q, want [7d:%s] subquery step", id, median, tc.token)
+				}
+				fires := wardbell.RenderQuery(queries.Signals[id].FiresInBaseline, tc.token)
+				if !strings.Contains(fires, "[7d:"+tc.token+"]") {
+					t.Fatalf("signal %q fires_in_baseline = %q, want [7d:%s] subquery step", id, fires, tc.token)
+				}
+			}
+
+			promServer, _, queryConfig := newFakePrometheus(t)
+			amServer, _ := newFakeAlertmanager(t)
+			clock := &testClock{now: time.Unix(1700000000, 0)}
+			svc := newTestService(t, promServer.URL, amServer.URL, clock, func(c *Config) {
+				c.Window = tc.window
+				c.Queries = *queryConfig
+			})
+			window, err := svc.collectWindow(context.Background())
+			if err != nil {
+				t.Fatalf("collectWindow: %v", err)
+			}
+			if window.DurationSeconds != int(tc.window.Seconds()) || window.Minutes != int(tc.window/time.Minute) {
+				t.Fatalf("window = %ds / %dmin, want %v", window.DurationSeconds, window.Minutes, tc.window)
+			}
+			for _, signal := range window.Signals {
+				if signal.BaselineWindows != tc.want {
+					t.Fatalf("signal %q baseline windows = %d, want %d", signal.ID, signal.BaselineWindows, tc.want)
+				}
+			}
+		})
+	}
+	if _, err := baselineWindows(11 * time.Minute); err == nil {
+		t.Fatal("baselineWindows(11m) error = nil, want non-dividing window error")
 	}
 }
