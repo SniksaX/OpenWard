@@ -1,0 +1,96 @@
+package wardbell
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestDefaultQueriesValid(t *testing.T) {
+	queries, err := DefaultQueries()
+	if err != nil {
+		t.Fatalf("DefaultQueries: %v", err)
+	}
+	cfg, err := DefaultConfig()
+	if err != nil {
+		t.Fatalf("DefaultConfig: %v", err)
+	}
+	signalCount := 0
+	for _, family := range cfg.FamilyOrder {
+		signalCount += len(cfg.Families[family])
+	}
+	if len(queries.Signals) != signalCount {
+		t.Fatalf("signals = %d, want %d", len(queries.Signals), signalCount)
+	}
+	if len(queries.Families) != len(cfg.FamilyOrder) {
+		t.Fatalf("families = %d, want %d", len(queries.Families), len(cfg.FamilyOrder))
+	}
+	for id, query := range queries.Signals {
+		if !strings.Contains(RenderQuery(query.Value, "15m"), "openward_") {
+			t.Fatalf("signal %q value query does not reference an OpenWard metric", id)
+		}
+	}
+}
+
+func TestQueryValidationFailures(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*QueryConfig)
+	}{
+		{name: "placeholders false", mutate: func(q *QueryConfig) { q.Placeholders = false }},
+		{name: "missing signal", mutate: func(q *QueryConfig) { delete(q.Signals, "service_down") }},
+		{name: "extra signal", mutate: func(q *QueryConfig) {
+			q.Signals["bogus"] = SignalQueries{Value: "1", BaselineMedian: "1", FiresInBaseline: "1", BaselineWindows: 1}
+		}},
+		{name: "empty value query", mutate: func(q *QueryConfig) { v := q.Signals["service_down"]; v.Value = " "; q.Signals["service_down"] = v }},
+		{name: "unknown placeholder", mutate: func(q *QueryConfig) {
+			v := q.Signals["service_down"]
+			v.Value = "up[{{range}}]"
+			q.Signals["service_down"] = v
+		}},
+		{name: "zero baseline windows", mutate: func(q *QueryConfig) {
+			v := q.Signals["service_down"]
+			v.BaselineWindows = 0
+			q.Signals["service_down"] = v
+		}},
+		{name: "missing family", mutate: func(q *QueryConfig) { delete(q.Families, "host_stress") }},
+		{name: "extra family", mutate: func(q *QueryConfig) { q.Families["bogus"] = FamilyQueries{PeersInvolved: "1", Samples: "1"} }},
+		{name: "empty peers query", mutate: func(q *QueryConfig) { v := q.Families["lateral"]; v.PeersInvolved = ""; q.Families["lateral"] = v }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			queries, err := DefaultQueries()
+			if err != nil {
+				t.Fatalf("DefaultQueries: %v", err)
+			}
+			tc.mutate(&queries)
+			if err := queries.Validate(); err == nil {
+				t.Fatal("Validate() error = nil, want error")
+			}
+		})
+	}
+}
+
+func TestLoadQueriesStrictJSON(t *testing.T) {
+	raw := string(defaultQueriesJSON)
+	unknown := strings.Replace(raw, "{", `{"unknown": true,`, 1)
+	for _, input := range []string{unknown, "{", raw + " {}", ""} {
+		if _, err := LoadQueries([]byte(input)); err == nil {
+			t.Fatalf("LoadQueries(%q) error = nil, want error", input[:min(len(input), 20)])
+		}
+	}
+}
+
+func TestSummaryFromScoreMatchesVerifierSummary(t *testing.T) {
+	window := goldenWindow(obs("lateral_drop_guest_to_all", 6.2972))
+	output, err := Score(window)
+	if err != nil {
+		t.Fatalf("Score: %v", err)
+	}
+	input, err := BuildVerifierInput(window, output, []string{"admin"})
+	if err != nil {
+		t.Fatalf("BuildVerifierInput: %v", err)
+	}
+	if got, want := SummaryFromScore(window, output), input.Summary(); got != want {
+		t.Fatalf("SummaryFromScore = %q, want %q", got, want)
+	}
+}
