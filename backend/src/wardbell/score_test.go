@@ -730,3 +730,69 @@ func TestConfidenceWithinRange(t *testing.T) {
 		}
 	})
 }
+
+func TestUncalibratedFloorSignals(t *testing.T) {
+	cfg, err := DefaultConfig()
+	if err != nil {
+		t.Fatalf("DefaultConfig: %v", err)
+	}
+	uncalibratedSignal := func(id string, value float64) Signal {
+		signal := obs(id, value)
+		signal.BaselineWindows = 0
+		return signal
+	}
+
+	t.Run("mirror drop with zero history is send_direct", func(t *testing.T) {
+		window := goldenWindow(uncalibratedSignal("mirror_drop_server_to_admin", 5))
+		window.PeersInvolved = map[string]int{"isolation_breach": 1}
+		output, err := Score(window)
+		if err != nil {
+			t.Fatalf("Score: %v", err)
+		}
+		if !output.Uncalibrated || !output.FloorApplied || output.Band != BandSendDirect {
+			t.Fatalf("output = %+v, want uncalibrated send_direct with floor", output)
+		}
+		if output.Score <= 0 {
+			t.Fatalf("score = %v, want positive", output.Score)
+		}
+		iso := familyByName(t, output, "isolation_breach")
+		if len(iso.Signals) != 1 || math.Abs(iso.Signals[0].Idf-cfg.IDFFloorUncalibrated) > 1e-9 {
+			t.Fatalf("isolation signals = %+v, want idf floor %v", iso.Signals, cfg.IDFFloorUncalibrated)
+		}
+	})
+
+	t.Run("lateral with zero history is ignore", func(t *testing.T) {
+		window := goldenWindow(uncalibratedSignal("lateral_drop_guest_to_all", 100))
+		output, err := Score(window)
+		if err != nil {
+			t.Fatalf("Score: %v", err)
+		}
+		if !output.Uncalibrated || output.FloorApplied || output.Band != BandIgnore || output.Score != 0 {
+			t.Fatalf("output = %+v, want uncalibrated ignore with zero score", output)
+		}
+	})
+
+	t.Run("availability floor signal with zero history is send_direct", func(t *testing.T) {
+		window := goldenWindow(uncalibratedSignal("service_down", 1))
+		window.PeersInvolved = map[string]int{"availability": 1}
+		output, err := Score(window)
+		if err != nil {
+			t.Fatalf("Score: %v", err)
+		}
+		if !output.Uncalibrated || !output.FloorApplied || output.Band != BandSendDirect {
+			t.Fatalf("output = %+v, want uncalibrated availability send_direct", output)
+		}
+	})
+
+	t.Run("availability non-floor signal with zero history is ignore", func(t *testing.T) {
+		window := goldenWindow(uncalibratedSignal("wireguard_scrape_failure", 1))
+		window.PeersInvolved = map[string]int{"availability": 1}
+		output, err := Score(window)
+		if err != nil {
+			t.Fatalf("Score: %v", err)
+		}
+		if !output.Uncalibrated || output.FloorApplied || output.Band != BandIgnore || output.Score != 0 {
+			t.Fatalf("output = %+v, want uncalibrated ignore", output)
+		}
+	})
+}

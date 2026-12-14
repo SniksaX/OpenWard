@@ -32,10 +32,12 @@ func (c *testClock) Advance(d time.Duration) {
 }
 
 type fakePrometheus struct {
-	mu        sync.Mutex
-	responses map[string]string
-	status    int
-	raw       []byte
+	mu         sync.Mutex
+	responses  map[string]string
+	status     int
+	raw        []byte
+	failQuery  string
+	emptyQuery string
 }
 
 func (f *fakePrometheus) setQuery(template, window, value string) {
@@ -54,6 +56,28 @@ func (f *fakePrometheus) setSignal(queries *wardbell.QueryConfig, id, field, val
 		template = query.FiresInBaseline
 	}
 	f.setQuery(template, "15m", value)
+}
+
+func (f *fakePrometheus) historyQuery(queries *wardbell.QueryConfig) string {
+	return wardbell.RenderQuery(queries.History, "15m")
+}
+
+func (f *fakePrometheus) setHistory(queries *wardbell.QueryConfig, value string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.responses[f.historyQuery(queries)] = value
+}
+
+func (f *fakePrometheus) failHistory(queries *wardbell.QueryConfig) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failQuery = f.historyQuery(queries)
+}
+
+func (f *fakePrometheus) emptyHistory(queries *wardbell.QueryConfig) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.emptyQuery = f.historyQuery(queries)
 }
 
 func (f *fakePrometheus) setFamily(queries *wardbell.QueryConfig, family, field, value string) {
@@ -81,7 +105,7 @@ func newFakePrometheus(t *testing.T) (*httptest.Server, *fakePrometheus, *wardbe
 		fake.responses[wardbell.RenderQuery(family.PeersInvolved, "15m")] = "1"
 		fake.responses[wardbell.RenderQuery(family.Samples, "15m")] = "15"
 	}
-	fake.responses[wardbell.RenderQuery(queries.History, "15m")] = "672"
+	fake.responses[fake.historyQuery(&queries)] = "672"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/query" {
 			http.NotFound(w, r)
@@ -98,7 +122,17 @@ func newFakePrometheus(t *testing.T) (*httptest.Server, *fakePrometheus, *wardbe
 			_, _ = w.Write(fake.raw)
 			return
 		}
-		value := fake.responses[r.URL.Query().Get("query")]
+		query := r.URL.Query().Get("query")
+		if fake.failQuery != "" && query == fake.failQuery {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"status":"error"}`))
+			return
+		}
+		if fake.emptyQuery != "" && query == fake.emptyQuery {
+			_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"vector","result":[]}}`))
+			return
+		}
+		value := fake.responses[query]
 		if value == "" {
 			value = "0"
 		}
@@ -663,7 +697,7 @@ func TestBaselineWindowsCappedByAvailableHistory(t *testing.T) {
 	}
 	step := func(value string, want int) {
 		t.Helper()
-		prom.setQuery(queries.History, "15m", value)
+		prom.setHistory(queries, value)
 		if got := baseline(); got != want {
 			t.Fatalf("history %q baseline windows = %d, want %d", value, got, want)
 		}
@@ -674,13 +708,14 @@ func TestBaselineWindowsCappedByAvailableHistory(t *testing.T) {
 	step("10.9", 10)
 	step("0", 0)
 
-	// With no usable history the capped baseline makes every signal score 0.
+	// With no usable history the isolation signal still hits its floor through
+	// the uncalibrated idf floor.
 	decision, err := svc.Once(context.Background())
 	if err != nil {
 		t.Fatalf("Once: %v", err)
 	}
-	if decision.Band != wardbell.BandIgnore || decision.Score != 0 || decision.FloorApplied {
-		t.Fatalf("no-history decision = %+v, want zero score and ignore", decision)
+	if decision.Band != wardbell.BandSendDirect || decision.Score <= 0 || !decision.FloorApplied || !decision.Uncalibrated {
+		t.Fatalf("no-history decision = %+v, want uncalibrated send_direct with floor", decision)
 	}
 }
 
@@ -710,4 +745,98 @@ func TestServiceMaintenanceSuppressesAvailabilityFloor(t *testing.T) {
 	if decision.Band != wardbell.BandSendDirect || !decision.FloorApplied || !decision.Posted {
 		t.Fatalf("maintenance isolation decision = %+v, want send_direct floor", decision)
 	}
+}
+
+func TestUncalibratedHistoryKeepsFloorSignals(t *testing.T) {
+	t.Run("zero history with mirror drop is send_direct", func(t *testing.T) {
+		svc, prom, am, queries, _ := newFixtures(t)
+		prom.setHistory(queries, "0")
+		prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+		decision, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if decision.Band != wardbell.BandSendDirect || !decision.FloorApplied || !decision.Uncalibrated || !decision.Posted {
+			t.Fatalf("decision = %+v, want uncalibrated send_direct posted", decision)
+		}
+		alert := am.last(t)
+		if alert.Labels["alertname"] != "Wardbell" || alert.Labels["family"] != "isolation_breach" || alert.Labels["band"] != wardbell.BandSendDirect {
+			t.Fatalf("labels = %v", alert.Labels)
+		}
+		if alert.Annotations["uncalibrated"] != "true" || !strings.Contains(alert.Annotations["summary"], "uncalibrated=true") {
+			t.Fatalf("annotations = %v, want uncalibrated true in annotation and summary", alert.Annotations)
+		}
+	})
+
+	t.Run("zero history with lateral is ignore", func(t *testing.T) {
+		svc, prom, am, queries, _ := newFixtures(t)
+		prom.setHistory(queries, "0")
+		prom.setSignal(queries, "lateral_drop_guest_to_all", "value", "10")
+		decision, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if decision.Band != wardbell.BandIgnore || decision.FloorApplied || decision.Score != 0 || decision.Posted || !decision.Uncalibrated {
+			t.Fatalf("decision = %+v, want uncalibrated ignore with zero score", decision)
+		}
+		if am.count() != 0 {
+			t.Fatalf("alerts = %d, want 0", am.count())
+		}
+	})
+
+	t.Run("history query failure with mirror drop is send_direct", func(t *testing.T) {
+		svc, prom, am, queries, _ := newFixtures(t)
+		prom.failHistory(queries)
+		prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+		decision, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if decision.Band != wardbell.BandSendDirect || !decision.FloorApplied || !decision.Uncalibrated || !decision.Posted {
+			t.Fatalf("decision = %+v, want uncalibrated send_direct posted", decision)
+		}
+		alert := am.last(t)
+		if alert.Labels["alertname"] != "Wardbell" || alert.Labels["family"] != "isolation_breach" {
+			t.Fatalf("labels = %v, want normal Wardbell alert, not self-failure", alert.Labels)
+		}
+		if alert.Annotations["uncalibrated"] != "true" || !strings.Contains(alert.Annotations["summary"], "uncalibrated=true") {
+			t.Fatalf("annotations = %v", alert.Annotations)
+		}
+		if am.count() != 1 {
+			t.Fatalf("alerts = %d, want 1", am.count())
+		}
+	})
+
+	t.Run("empty history with mirror drop is send_direct", func(t *testing.T) {
+		svc, prom, am, queries, _ := newFixtures(t)
+		prom.emptyHistory(queries)
+		prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+		decision, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if decision.Band != wardbell.BandSendDirect || !decision.FloorApplied || !decision.Uncalibrated || !decision.Posted {
+			t.Fatalf("decision = %+v, want uncalibrated send_direct posted", decision)
+		}
+		if am.count() != 1 {
+			t.Fatalf("alerts = %d, want 1", am.count())
+		}
+	})
+
+	t.Run("zero history with availability floor signal is send_direct", func(t *testing.T) {
+		svc, prom, am, queries, _ := newFixtures(t)
+		prom.setHistory(queries, "0")
+		prom.setSignal(queries, "service_down", "value", "1")
+		decision, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if decision.Band != wardbell.BandSendDirect || !decision.FloorApplied || !decision.Uncalibrated || !decision.Posted {
+			t.Fatalf("decision = %+v, want uncalibrated availability send_direct", decision)
+		}
+		alert := am.last(t)
+		if alert.Labels["family"] != "availability" || alert.Annotations["uncalibrated"] != "true" {
+			t.Fatalf("alert = %+v", alert)
+		}
+	})
 }
