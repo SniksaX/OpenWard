@@ -1,0 +1,584 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"openward/src/wardbell"
+)
+
+type testClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *testClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+type fakePrometheus struct {
+	mu        sync.Mutex
+	responses map[string]string
+	status    int
+	raw       []byte
+}
+
+func (f *fakePrometheus) setQuery(template, window, value string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.responses[wardbell.RenderQuery(template, window)] = value
+}
+
+func (f *fakePrometheus) setSignal(queries *wardbell.QueryConfig, id, field, value string) {
+	query := queries.Signals[id]
+	template := query.Value
+	switch field {
+	case "baseline":
+		template = query.BaselineMedian
+	case "fires":
+		template = query.FiresInBaseline
+	}
+	f.setQuery(template, "15m", value)
+}
+
+func (f *fakePrometheus) setFamily(queries *wardbell.QueryConfig, family, field, value string) {
+	query := queries.Families[family]
+	template := query.PeersInvolved
+	if field == "samples" {
+		template = query.Samples
+	}
+	f.setQuery(template, "15m", value)
+}
+
+func newFakePrometheus(t *testing.T) (*httptest.Server, *fakePrometheus, *wardbell.QueryConfig) {
+	t.Helper()
+	queries, err := wardbell.DefaultQueries()
+	if err != nil {
+		t.Fatalf("DefaultQueries: %v", err)
+	}
+	fake := &fakePrometheus{responses: make(map[string]string)}
+	for _, signal := range queries.Signals {
+		for _, template := range []string{signal.Value, signal.BaselineMedian, signal.FiresInBaseline} {
+			fake.responses[wardbell.RenderQuery(template, "15m")] = "0"
+		}
+	}
+	for _, family := range queries.Families {
+		fake.responses[wardbell.RenderQuery(family.PeersInvolved, "15m")] = "1"
+		fake.responses[wardbell.RenderQuery(family.Samples, "15m")] = "15"
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/query" {
+			http.NotFound(w, r)
+			return
+		}
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		if fake.status != 0 {
+			w.WriteHeader(fake.status)
+			_, _ = w.Write([]byte(`{"status":"error"}`))
+			return
+		}
+		if fake.raw != nil {
+			_, _ = w.Write(fake.raw)
+			return
+		}
+		value := fake.responses[r.URL.Query().Get("query")]
+		if value == "" {
+			value = "0"
+		}
+		fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1700000000,"%s"]}]}}`, value)
+	}))
+	t.Cleanup(server.Close)
+	return server, fake, &queries
+}
+
+type postedAlert struct {
+	Labels      map[string]string `json:"labels"`
+	Annotations map[string]string `json:"annotations"`
+	EndsAt      string            `json:"endsAt"`
+}
+
+type fakeAlertmanager struct {
+	mu     sync.Mutex
+	alerts []postedAlert
+	fail   bool
+}
+
+func newFakeAlertmanager(t *testing.T) (*httptest.Server, *fakeAlertmanager) {
+	t.Helper()
+	fake := &fakeAlertmanager{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v2/alerts" || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		if fake.fail {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		var alerts []postedAlert
+		if err := json.NewDecoder(r.Body).Decode(&alerts); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		fake.alerts = append(fake.alerts, alerts...)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	return server, fake
+}
+
+func (f *fakeAlertmanager) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.alerts)
+}
+
+func (f *fakeAlertmanager) last(t *testing.T) postedAlert {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.alerts) == 0 {
+		t.Fatal("no alerts posted")
+	}
+	return f.alerts[len(f.alerts)-1]
+}
+
+func (f *fakeAlertmanager) setFail(value bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fail = value
+}
+
+type staticVerifier struct {
+	raw []byte
+	err error
+}
+
+func (v staticVerifier) Verify(context.Context, wardbell.Window, wardbell.Output) ([]byte, error) {
+	return v.raw, v.err
+}
+
+func newTestService(t *testing.T, promURL, amURL string, clock *testClock, mutate func(*Config)) *Service {
+	t.Helper()
+	queries, err := wardbell.DefaultQueries()
+	if err != nil {
+		t.Fatalf("DefaultQueries: %v", err)
+	}
+	cfg := Config{
+		PrometheusURL:   promURL,
+		AlertmanagerURL: amURL,
+		Interval:        time.Minute,
+		Window:          15 * time.Minute,
+		Mode:            ModeShadow,
+		Queries:         queries,
+		Now:             clock.Now,
+	}
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	svc, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return svc
+}
+
+func newFixtures(t *testing.T) (*Service, *fakePrometheus, *fakeAlertmanager, *wardbell.QueryConfig, *testClock) {
+	t.Helper()
+	promServer, prom, queries := newFakePrometheus(t)
+	amServer, am := newFakeAlertmanager(t)
+	clock := &testClock{now: time.Unix(1700000000, 0)}
+	svc := newTestService(t, promServer.URL, amServer.URL, clock, nil)
+	return svc, prom, am, queries, clock
+}
+
+func TestOnceDryRunPostsNothing(t *testing.T) {
+	svc, prom, am, queries, _ := newFixtures(t)
+	prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+
+	decision, err := svc.Once(context.Background())
+	if err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	if !decision.DryRun || decision.Band != wardbell.BandSendDirect || decision.Posted {
+		t.Fatalf("once decision = %+v, want dry-run send_direct without posting", decision)
+	}
+	if am.count() != 0 {
+		t.Fatalf("once posted %d alerts, want 0", am.count())
+	}
+}
+
+func TestTickSendDirectPostsAlert(t *testing.T) {
+	svc, prom, am, queries, _ := newFixtures(t)
+	prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+
+	decision, err := svc.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if decision.Band != wardbell.BandSendDirect || !decision.Posted || decision.Action != "notify" || !decision.FloorApplied {
+		t.Fatalf("decision = %+v", decision)
+	}
+	alert := am.last(t)
+	for _, label := range []string{"alertname", "severity", "family", "band"} {
+		if alert.Labels[label] == "" {
+			t.Fatalf("missing label %q in %v", label, alert.Labels)
+		}
+	}
+	if len(alert.Labels) != 4 {
+		t.Fatalf("label set = %v, want closed set of four", alert.Labels)
+	}
+	if alert.Labels["alertname"] != "Wardbell" || alert.Labels["severity"] != "critical" || alert.Labels["family"] != "isolation_breach" || alert.Labels["band"] != "send_direct" {
+		t.Fatalf("unexpected labels: %v", alert.Labels)
+	}
+	for _, key := range []string{"score", "confidence", "families", "peers", "summary"} {
+		if alert.Annotations[key] == "" {
+			t.Fatalf("missing annotation %q in %v", key, alert.Annotations)
+		}
+	}
+	if alert.Annotations["peers"] != "p1" {
+		t.Fatalf("peers annotation = %q, want p1", alert.Annotations["peers"])
+	}
+	for name, value := range alert.Labels {
+		if strings.Contains(value, "10.200.") || strings.Contains(value, ".") && name != "alertname" && name != "severity" && name != "family" && name != "band" {
+			t.Fatalf("label %q has an unexpected value %q", name, value)
+		}
+	}
+}
+
+func TestTickGreyFailsOpen(t *testing.T) {
+	svc, prom, am, queries, _ := newFixtures(t)
+	prom.setSignal(queries, "lateral_drop_guest_to_all", "value", "10")
+
+	decision, err := svc.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if decision.Band != wardbell.BandGrey || decision.Action != "notify" || !decision.Posted {
+		t.Fatalf("grey decision = %+v, want fail-open notify", decision)
+	}
+	if decision.VerifierFailure != wardbell.FailureError || decision.Verifier != nil {
+		t.Fatalf("verifier failure = %q verdict = %v, want error and no verdict", decision.VerifierFailure, decision.Verifier)
+	}
+	alert := am.last(t)
+	if alert.Labels["band"] != wardbell.BandGrey || alert.Labels["severity"] != "warning" || alert.Labels["family"] != "lateral" {
+		t.Fatalf("grey labels = %v", alert.Labels)
+	}
+}
+
+func TestTickPrometheusFailureSelfAlert(t *testing.T) {
+	queries, err := wardbell.DefaultQueries()
+	if err != nil {
+		t.Fatalf("DefaultQueries: %v", err)
+	}
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+	}{
+		{name: "status 500", handler: func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusInternalServerError) }},
+		{name: "malformed json", handler: func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("not-json")) }},
+		{name: "nan value", handler: func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1700000000,"NaN"]}]}}`))
+		}},
+		{name: "oversized", handler: func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(strings.Repeat("x", MaxResponseBytes+10)))
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			promServer := httptest.NewServer(tc.handler)
+			t.Cleanup(promServer.Close)
+			amServer, am := newFakeAlertmanager(t)
+			clock := &testClock{now: time.Unix(1700000000, 0)}
+			svc := newTestService(t, promServer.URL, amServer.URL, clock, func(c *Config) { c.Queries = queries })
+			decision, err := svc.Tick(context.Background())
+			if err != nil {
+				t.Fatalf("Tick: %v", err)
+			}
+			if !decision.SelfFailure || decision.Band != "self_failure" || !decision.Posted || decision.Action != "notify" {
+				t.Fatalf("decision = %+v, want posted self-failure", decision)
+			}
+			alert := am.last(t)
+			if alert.Labels["alertname"] != "WardbellSelfFailure" || alert.Labels["family"] != "self" || alert.Labels["band"] != "fail_open" || alert.Labels["severity"] != "critical" {
+				t.Fatalf("self-failure labels = %v", alert.Labels)
+			}
+			if alert.Annotations["fail_open"] != "1" {
+				t.Fatalf("self-failure annotations = %v", alert.Annotations)
+			}
+			second, err := svc.Tick(context.Background())
+			if err != nil {
+				t.Fatalf("second Tick: %v", err)
+			}
+			if !second.SelfFailure || !second.Deduplicated || second.Posted {
+				t.Fatalf("second self-failure decision = %+v, want deduplicated", second)
+			}
+			if am.count() != 1 {
+				t.Fatalf("self-failure posts = %d, want 1", am.count())
+			}
+			once, err := svc.Once(context.Background())
+			if err != nil {
+				t.Fatalf("Once: %v", err)
+			}
+			if !once.DryRun || !once.SelfFailure || once.Posted {
+				t.Fatalf("once self-failure = %+v", once)
+			}
+		})
+	}
+}
+
+func TestTickAlertmanagerDownRetries(t *testing.T) {
+	svc, prom, am, queries, _ := newFixtures(t)
+	prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+	am.setFail(true)
+	decision, err := svc.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if decision.Posted || !decision.PostFailure {
+		t.Fatalf("decision = %+v, want post failure", decision)
+	}
+	if am.count() != 0 {
+		t.Fatalf("alerts = %d, want 0", am.count())
+	}
+	am.setFail(false)
+	retry, err := svc.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("retry Tick: %v", err)
+	}
+	if !retry.Posted || retry.PostFailure {
+		t.Fatalf("retry decision = %+v, want posted", retry)
+	}
+	if am.count() != 1 {
+		t.Fatalf("alerts after retry = %d, want 1", am.count())
+	}
+}
+
+func TestTickModeOffPostsNothing(t *testing.T) {
+	svc, prom, am, queries, _ := newFixtures(t)
+	svc.cfg.Mode = ModeOff
+	prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+	decision, err := svc.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if decision.Band != wardbell.BandSendDirect || decision.Posted || decision.Action != "none" {
+		t.Fatalf("off decision = %+v", decision)
+	}
+	if am.count() != 0 {
+		t.Fatalf("off mode posted %d alerts", am.count())
+	}
+}
+
+func TestShadowNeverSuppresses(t *testing.T) {
+	suppress := []byte(`{"decision":"suppress","reason_code":"transient_blip","confidence":0.9}`)
+	promServer, prom, queries := newFakePrometheus(t)
+	prom.setSignal(queries, "lateral_drop_guest_to_all", "value", "10")
+	amServer, am := newFakeAlertmanager(t)
+	clock := &testClock{now: time.Unix(1700000000, 0)}
+	svc := newTestService(t, promServer.URL, amServer.URL, clock, func(c *Config) {
+		c.Mode = ModeShadow
+		c.Verifier = staticVerifier{raw: suppress}
+	})
+	decision, err := svc.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if decision.Action != "notify" || !decision.Posted || decision.VerifierFailure != wardbell.FailureShadowMode {
+		t.Fatalf("shadow decision = %+v, want notify with shadow failure", decision)
+	}
+	if decision.Verifier == nil || decision.Verifier.Decision != wardbell.VerifierSuppress {
+		t.Fatalf("shadow verdict not preserved: %+v", decision.Verifier)
+	}
+	if am.count() != 1 {
+		t.Fatalf("shadow posts = %d, want 1", am.count())
+	}
+
+	active, prom2, queries2 := newFakePrometheus(t)
+	_ = prom2
+	prom2.setSignal(queries2, "lateral_drop_guest_to_all", "value", "10")
+	amServer2, am2 := newFakeAlertmanager(t)
+	svc2 := newTestService(t, active.URL, amServer2.URL, clock, func(c *Config) {
+		c.Mode = ModeActive
+		c.Verifier = staticVerifier{raw: suppress}
+	})
+	decision2, err := svc2.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("active Tick: %v", err)
+	}
+	if decision2.Action != "suppress" || decision2.Posted || am2.count() != 0 {
+		t.Fatalf("active decision = %+v, posts = %d; want suppress without posting", decision2, am2.count())
+	}
+}
+
+func TestDedupAndResolve(t *testing.T) {
+	svc, prom, am, queries, clock := newFixtures(t)
+	prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+
+	first, _ := svc.Tick(context.Background())
+	if !first.Posted {
+		t.Fatalf("first tick = %+v, want posted", first)
+	}
+	clock.Advance(time.Minute)
+	second, _ := svc.Tick(context.Background())
+	if second.Posted || !second.Deduplicated {
+		t.Fatalf("second tick = %+v, want deduplicated", second)
+	}
+	if am.count() != 1 {
+		t.Fatalf("alerts after dedup = %d, want 1", am.count())
+	}
+	clock.Advance(11 * time.Minute)
+	third, _ := svc.Tick(context.Background())
+	if !third.Posted || third.Deduplicated {
+		t.Fatalf("third tick after dedup window = %+v, want posted", third)
+	}
+	if am.count() != 2 {
+		t.Fatalf("alerts after dedup window = %d, want 2", am.count())
+	}
+
+	prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "0")
+	ignore1, _ := svc.Tick(context.Background())
+	if ignore1.Band != wardbell.BandIgnore || ignore1.Resolved {
+		t.Fatalf("first ignore tick = %+v", ignore1)
+	}
+	clock.Advance(time.Minute)
+	ignore2, _ := svc.Tick(context.Background())
+	if !ignore2.Resolved {
+		t.Fatalf("second ignore tick = %+v, want resolved", ignore2)
+	}
+	resolved := am.last(t)
+	if resolved.EndsAt == "" {
+		t.Fatalf("resolved alert has no endsAt: %+v", resolved)
+	}
+	if resolved.Labels["band"] != wardbell.BandSendDirect || resolved.Labels["family"] != "isolation_breach" {
+		t.Fatalf("resolved labels = %v, want previous alert labels", resolved.Labels)
+	}
+	if am.count() != 3 {
+		t.Fatalf("alerts after resolve = %d, want 3", am.count())
+	}
+
+	prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+	again, _ := svc.Tick(context.Background())
+	if !again.Posted {
+		t.Fatalf("tick after resolve = %+v, want posted", again)
+	}
+}
+
+func TestFloorEndToEnd(t *testing.T) {
+	t.Run("service down hits availability floor", func(t *testing.T) {
+		svc, prom, am, queries, _ := newFixtures(t)
+		prom.setSignal(queries, "service_down", "value", "1")
+		decision, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if decision.Band != wardbell.BandSendDirect || !decision.FloorApplied || decision.TopFamily != "availability" || !decision.Posted {
+			t.Fatalf("decision = %+v", decision)
+		}
+		alert := am.last(t)
+		if alert.Labels["family"] != "availability" || alert.Labels["band"] != wardbell.BandSendDirect {
+			t.Fatalf("alert labels = %v", alert.Labels)
+		}
+	})
+	t.Run("lone scrape failure does not hit the floor", func(t *testing.T) {
+		svc, prom, am, queries, _ := newFixtures(t)
+		prom.setSignal(queries, "wireguard_scrape_failure", "value", "1")
+		prom.setSignal(queries, "firewall_scrape_failure", "value", "1")
+		decision, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if decision.FloorApplied || decision.Band != wardbell.BandIgnore || decision.Posted {
+			t.Fatalf("decision = %+v, want ignore without floor", decision)
+		}
+		if am.count() != 0 {
+			t.Fatalf("alerts = %d, want 0", am.count())
+		}
+	})
+}
+
+func TestConfigFromEnvValidation(t *testing.T) {
+	env := func(values map[string]string) func(string) string {
+		return func(key string) string { return values[key] }
+	}
+	cfg, err := ConfigFromEnv(env(map[string]string{}))
+	if err != nil {
+		t.Fatalf("ConfigFromEnv defaults: %v", err)
+	}
+	if cfg.PrometheusURL != DefaultPrometheusURL || cfg.AlertmanagerURL != DefaultAlertmanagerURL || cfg.Interval != DefaultInterval || cfg.Window != DefaultWindow || cfg.Mode != ModeShadow || cfg.MaintenanceWindow {
+		t.Fatalf("defaults = %+v", cfg)
+	}
+	cfg, err = ConfigFromEnv(env(map[string]string{
+		"WARDBELL_PROMETHEUS_URL":   "https://prom.example.invalid:9090",
+		"WARDBELL_ALERTMANAGER_URL": "http://127.0.0.1:9999",
+		"WARDBELL_INTERVAL":         "30s",
+		"WARDBELL_WINDOW":           "5m",
+		"WARDBELL_MODE":             "active",
+		"WARDBELL_MAINTENANCE":      "on",
+	}))
+	if err != nil {
+		t.Fatalf("ConfigFromEnv custom: %v", err)
+	}
+	if cfg.Interval != 30*time.Second || cfg.Window != 5*time.Minute || cfg.Mode != ModeActive || !cfg.MaintenanceWindow {
+		t.Fatalf("custom config = %+v", cfg)
+	}
+	invalid := []map[string]string{
+		{"WARDBELL_PROMETHEUS_URL": "ftp://127.0.0.1:9090"},
+		{"WARDBELL_PROMETHEUS_URL": "not-a-url"},
+		{"WARDBELL_ALERTMANAGER_URL": "file:///tmp/x"},
+		{"WARDBELL_INTERVAL": "soon"},
+		{"WARDBELL_INTERVAL": "-1s"},
+		{"WARDBELL_WINDOW": "1500ms"},
+		{"WARDBELL_WINDOW": "0s"},
+		{"WARDBELL_MODE": "page"},
+		{"WARDBELL_MAINTENANCE": "maybe"},
+	}
+	for _, values := range invalid {
+		if _, err := ConfigFromEnv(env(values)); err == nil {
+			t.Fatalf("ConfigFromEnv(%v) error = nil, want error", values)
+		}
+	}
+}
+
+func TestServePrintsJSONLines(t *testing.T) {
+	svc, prom, am, queries, _ := newFixtures(t)
+	svc.cfg.Interval = 5 * time.Millisecond
+	prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	var output strings.Builder
+	if err := svc.Serve(ctx, &output); err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+	if len(lines) == 0 || lines[0] == "" {
+		t.Fatal("Serve printed no decision lines")
+	}
+	var decision Decision
+	if err := json.Unmarshal([]byte(lines[0]), &decision); err != nil {
+		t.Fatalf("decision line is not JSON: %v", err)
+	}
+	if decision.Band != wardbell.BandSendDirect {
+		t.Fatalf("first decision = %+v", decision)
+	}
+	if am.count() == 0 {
+		t.Fatal("serve did not post to Alertmanager")
+	}
+}
