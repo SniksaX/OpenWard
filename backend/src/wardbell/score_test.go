@@ -3,6 +3,7 @@ package wardbell
 import (
 	"encoding/json"
 	"math"
+	"math/rand"
 	"testing"
 )
 
@@ -521,4 +522,114 @@ func TestSleepingLaptopsElsewhereDoNotExcuseIdentity(t *testing.T) {
 	if output.Band == BandIgnore {
 		t.Fatalf("identity attack must not fall into ignore: %+v", output)
 	}
+}
+
+func TestRepeatedObservationUsesEachObservation(t *testing.T) {
+	first := Signal{ID: "lateral_drop_guest_to_all", Value: 6.2972, BaselineMedian: 0, FiresInBaseline: 0, BaselineWindows: 99}
+	second := Signal{ID: "lateral_drop_guest_to_all", Value: 1, BaselineMedian: 0, FiresInBaseline: 0, BaselineWindows: 99}
+	idf := math.Log(1 + 99)
+	wantX := idf*(6.2972/10) + idf*(1.0/10)
+
+	distinct, err := Score(goldenWindow(first, second))
+	if err != nil {
+		t.Fatalf("Score distinct: %v", err)
+	}
+	same, err := Score(goldenWindow(first, first))
+	if err != nil {
+		t.Fatalf("Score same: %v", err)
+	}
+	if math.Abs(familyX(t, distinct, "lateral")-wantX) > 1e-9 {
+		t.Fatalf("distinct x = %v, want %v", familyX(t, distinct, "lateral"), wantX)
+	}
+	if math.Abs(distinct.Score-same.Score) < 1e-9 {
+		t.Fatalf("different observations must score differently from the same observation twice: %v", distinct.Score)
+	}
+	lateral := familyByName(t, distinct, "lateral")
+	if len(lateral.Signals) != 2 {
+		t.Fatalf("lateral signal scores = %d, want 2", len(lateral.Signals))
+	}
+	if math.Abs(lateral.Signals[0].Intensity-0.1) > 1e-9 || math.Abs(lateral.Signals[1].Intensity-0.62972) > 1e-9 {
+		t.Fatalf("signal order/intensity = %+v, want deterministic ascending value order", lateral.Signals)
+	}
+}
+
+func TestRepeatedObservationUsesEachBaseline(t *testing.T) {
+	a := Signal{ID: "lateral_drop_guest_to_all", Value: 10, BaselineMedian: 0, FiresInBaseline: 0, BaselineWindows: 99}
+	b := Signal{ID: "lateral_drop_guest_to_all", Value: 10, BaselineMedian: 5, FiresInBaseline: 50, BaselineWindows: 99}
+	output, err := Score(goldenWindow(a, b))
+	if err != nil {
+		t.Fatalf("Score: %v", err)
+	}
+	idfA := math.Log(1 + 99)
+	idfB := math.Log(1 + 99.0/51.0)
+	wantX := idfA*1 + idfB*0.5
+	if math.Abs(familyX(t, output, "lateral")-wantX) > 1e-9 {
+		t.Fatalf("x = %v, want %v", familyX(t, output, "lateral"), wantX)
+	}
+	lateral := familyByName(t, output, "lateral")
+	if len(lateral.Signals) != 2 || math.Abs(lateral.Signals[0].Idf-idfA) > 1e-9 || math.Abs(lateral.Signals[1].Idf-idfB) > 1e-9 {
+		t.Fatalf("idf per observation = %+v, want %v then %v", lateral.Signals, idfA, idfB)
+	}
+}
+
+func TestRepeatedObservationOrderIndependent(t *testing.T) {
+	a := Signal{ID: "lateral_drop_guest_to_all", Value: 6.2972, BaselineMedian: 0, FiresInBaseline: 0, BaselineWindows: 99}
+	b := Signal{ID: "lateral_drop_guest_to_all", Value: 1, BaselineMedian: 0, FiresInBaseline: 0, BaselineWindows: 99}
+	c := Signal{ID: "endpoint_changes", Value: 1.4766, BaselineMedian: 0, FiresInBaseline: 0, BaselineWindows: 99}
+	base := goldenWindow(a, b, c, a)
+	canonical, err := Score(base)
+	if err != nil {
+		t.Fatalf("Score: %v", err)
+	}
+	canonicalJSON, err := json.Marshal(canonical)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	reversed := base
+	reversed.Signals = []Signal{base.Signals[3], base.Signals[2], base.Signals[1], base.Signals[0]}
+	for seed := int64(1); seed <= 5; seed++ {
+		shuffled := base
+		shuffled.Signals = append([]Signal(nil), base.Signals...)
+		rand.New(rand.NewSource(seed)).Shuffle(len(shuffled.Signals), func(i, j int) {
+			shuffled.Signals[i], shuffled.Signals[j] = shuffled.Signals[j], shuffled.Signals[i]
+		})
+		output, err := Score(shuffled)
+		if err != nil {
+			t.Fatalf("Score shuffle %d: %v", seed, err)
+		}
+		encoded, err := json.Marshal(output)
+		if err != nil {
+			t.Fatalf("marshal shuffle %d: %v", seed, err)
+		}
+		if string(encoded) != string(canonicalJSON) {
+			t.Fatalf("output depends on input order (seed %d):\n%s\n%s", seed, canonicalJSON, encoded)
+		}
+	}
+	reversedOutput, err := Score(reversed)
+	if err != nil {
+		t.Fatalf("Score reversed: %v", err)
+	}
+	reversedJSON, err := json.Marshal(reversedOutput)
+	if err != nil {
+		t.Fatalf("marshal reversed: %v", err)
+	}
+	if string(reversedJSON) != string(canonicalJSON) {
+		t.Fatalf("output depends on reversed input order:\n%s\n%s", canonicalJSON, reversedJSON)
+	}
+}
+
+func familyByName(t *testing.T, output Output, id string) FamilyScore {
+	t.Helper()
+	for _, family := range output.Families {
+		if family.ID == id {
+			return family
+		}
+	}
+	t.Fatalf("family %q not found", id)
+	return FamilyScore{}
+}
+
+func familyX(t *testing.T, output Output, id string) float64 {
+	t.Helper()
+	return familyByName(t, output, id).X
 }
