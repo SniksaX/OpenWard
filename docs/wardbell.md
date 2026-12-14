@@ -51,9 +51,12 @@ a middle-band candidate to the verifier. It never writes to WireGuard, iptables
 or the database. Prometheus, Grafana and Alertmanager run in Docker next to
 OpenWard on the gateway.
 
-In this release the scoring package, verifier contract and synthetic replay are
-implemented in Go. The runtime Wardbell service that queries the Prometheus HTTP
-API, the Alertmanager handoff and the verifier call itself are not wired yet.
+The scoring package, verifier contract, synthetic replay and the runtime
+Wardbell service (`backend/cmd/wardbell`, package `backend/src/wardbell/service`)
+are implemented in Go. The service queries the Prometheus HTTP API on a timer,
+deduplicates alerts, posts to Alertmanager and fails open. The verifier call
+itself is still only a noop that errors, so there is no LLM call and no
+suppression yet.
 
 ## 4. Signals
 
@@ -68,7 +71,7 @@ future trace input, as noted.
 | `lateral` | `lateral_drop_guest_to_all`, `lateral_drop_gamer_to_internal`, `lateral_drop_gamer_to_guest`, `lateral_drop_employee_to_servers`, `lateral_drop_employee_to_humans` | `openward_firewall_drops_total{signal="lateral",rule=...}` | A scan or probe from a user device. |
 | `identity` | `endpoint_changes`, `new_endpoint`, `young_peer` | `openward_peer_endpoint_changes_total`; `openward_peer_endpoint_info`; `young_peer` has no metric yet | Possible stolen key. |
 | `data_movement` | `rx_spike`, `tx_spike` | `openward_peer_receive_bytes_total`, `openward_peer_transmit_bytes_total` | Exfiltration or a large legitimate transfer. |
-| `availability` | `wireguard_scrape_failure`, `firewall_scrape_failure`, `always_on_peer_silent`, `service_down`, `config_sync_failure`, `peer_db_kernel_mismatch` | `openward_wireguard_scrape_success`, `openward_firewall_scrape_success`, `openward_peer_always_on` with handshake age, `openward_service_up`, `openward_wg_config_sync_success`, `openward_wg_peers_db_active` and `openward_wg_peers_kernel` | Tunnel, service or configuration failure. |
+| `availability` | `wireguard_scrape_failure`, `firewall_scrape_failure`, `always_on_silent`, `service_down`, `config_sync_failure`, `peer_db_kernel_mismatch` | `openward_wireguard_scrape_success`, `openward_firewall_scrape_success`, `openward_peer_always_on` with handshake age, `openward_service_up`, `openward_wg_config_sync_success`, `openward_wg_peers_db_active` and `openward_wg_peers_kernel` | Tunnel, service or configuration failure. |
 | `host_stress` | `memory_available_low`, `load_high`, `disk_used_high`, `conntrack_high`, `fds_high` | the `openward_host_*` metrics | Host resource pressure as context. |
 
 Always-on mapping: `desktop` is treated as always on (an assumption to review),
@@ -117,11 +120,15 @@ For each signal `s` in family `f`:
 Bands (placeholders): `score < 15` is `ignore`; `15 <= score < 40` is `grey`
 (goes to the verifier); `score >= 40` is `send_direct`. Floors live in the config
 and force a band when a family's `x_f` is above the floor threshold. The default
-config has two floors: `isolation_breach` above 0 forces `send_direct` (the
-required signal-1 floor), and `availability` above 0 forces `send_direct` as well.
-The availability floor is an addition to the original design: its weight is 10,
-so an availability-only window can never reach the grey band at 15, while the
-synthetic gate requires no real scenario in `ignore`. This needs review.
+config has two floors: `isolation_breach` above 0 forces `send_direct` for any
+signal (the required signal-1 floor), and `availability` above 0 forces
+`send_direct` only for the signal IDs `service_down`, `always_on_silent` and
+`config_sync_failure`. A lone `wireguard_scrape_failure` or
+`firewall_scrape_failure` does not force `send_direct` and is scored normally.
+The restricted availability floor is a design decision, not a gate workaround:
+the availability weight is 10, so availability signals that represent a real
+outage use the floor, while scrape blips stay in the normal bands. The synthetic
+gate was not changed.
 
 Confidence is separate from severity and lives in `[0, 1]`. It is a placeholder
 weighted mean of four saturating terms: duration / 300 seconds (weight 0.3),
@@ -130,10 +137,12 @@ fired / 3 (weight 0.3). Peers involved is the maximum per-family count, which is
 also the number of per-window peer refs. A single short blip with one peer, one
 sample and one family stays at low confidence.
 
-Output is deterministic JSON: score, confidence, band, floor_applied, families
-(each with id, x, score and per-signal id, idf, intensity in config order) and
-the applied filters. There are no maps in the output, so the same input gives
-byte-identical JSON.
+Repeated observations of the same signal ID are allowed and summed before
+saturation, so a repeated observation approaches the family weight but never
+reaches it. Output is deterministic JSON: score, confidence, band, floor_applied,
+families (each with id, x, score and per-signal id, idf, intensity in config
+order) and the applied filters. There are no maps in the output, so the same
+input gives byte-identical JSON.
 
 Placeholder constants, all in `backend/src/wardbell/config.json` unless noted:
 family weights (35/20/20/10/10/5), per-signal scales, `saturation_k` 1.2, bands
@@ -227,8 +236,8 @@ The CI gate is deterministic: recorded scenario traces are replayed through dete
 | v0.7.0 | Firewall drop counters and an endpoint change counter; `METRICS_TOKEN` bearer auth for `/metrics` in addition to the admin-zone source check; Docker Compose stack with Prometheus, Alertmanager and Grafana on host networking with loopback-only listeners; alert rules for all five signals with thresholds still placeholders. Rules are matched by source and destination range, so `wg0.conf` generation is unchanged. No AI. |
 | v0.7.1 | Observability fixes: removed `no-new-privileges` after container exec failures, made the rendered Alertmanager config readable by the container user, added `--check-running`, a runtime smoke test and a secrets bootstrap script. |
 | v0.7.2 | VPN opt-in for the three dashboards, admin-only dashboard links, `scripts/observability.sh`, and the corresponding docs and checks. |
-| Now (wardbell/scoring-phase2) | Implemented: host, service and WireGuard state metrics with placeholder alert rules and promtool tests; API denial and failed login counters; deterministic scoring package with embedded placeholder config, bands, floors, filters, confidence and strict validation; verifier input/output contract, fail-open gate and shadow mode; synthetic trace format, generator, replay command, golden baseline and CI workflow; docs updated. |
-| Still missing | The runtime Wardbell service that queries the Prometheus HTTP API and feeds the scorer; Alertmanager handoff and silence/notification wiring; the verifier model call, provider budget and shadow logging; real fault-injection scripts and recorded real traces; `young_peer` and always-on-silent inputs as metrics; SSH auth log metrics; per-peer firewall drops; any evaluation or fine-tuning. |
+| Now (wardbell/service-phase3) | Implemented: restricted availability floor, repeated-observation saturation, peer age metric, `wardbell:always_on_silent` and `wardbell:young_peer` recording rules; Wardbell service (`serve`, `once`), embedded PromQL query config, Alertmanager posting, dedup and resolve, fail-open self-failure alert, package docs and deployment docs. |
+| Still missing | The verifier model call, provider budget, prompt and shadow logging; suppression (no verifier exists); real fault-injection scripts and recorded real traces; SSH auth log metrics; per-peer firewall drops; any evaluation or fine-tuning; per-peer laptop flags for the sleeping filter. |
 | v0.8.0 | Fault-injection scripts, recorded real traces, model evaluation (prompted and fine-tuned) against the deterministic scorer, and threshold calibration from the recorded traces. |
 | Later | AI verifier in shadow mode on the gateway, evaluation of the three systems, fine-tuning if needed. |
 
