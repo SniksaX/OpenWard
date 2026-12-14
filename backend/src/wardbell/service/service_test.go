@@ -683,3 +683,31 @@ func TestBaselineWindowsCappedByAvailableHistory(t *testing.T) {
 		t.Fatalf("no-history decision = %+v, want zero score and ignore", decision)
 	}
 }
+
+func TestServiceMaintenanceSuppressesAvailabilityFloor(t *testing.T) {
+	promServer, prom, queries := newFakePrometheus(t)
+	amServer, am := newFakeAlertmanager(t)
+	clock := &testClock{now: time.Unix(1700000000, 0)}
+	svc := newTestService(t, promServer.URL, amServer.URL, clock, func(c *Config) {
+		c.MaintenanceWindow = true
+	})
+	prom.setSignal(queries, "service_down", "value", "1")
+	decision, err := svc.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if decision.Band != wardbell.BandIgnore || decision.FloorApplied || decision.Posted {
+		t.Fatalf("maintenance availability decision = %+v, want ignore without floor", decision)
+	}
+	if am.count() != 0 {
+		t.Fatalf("alerts = %d, want 0", am.count())
+	}
+	prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+	decision, err = svc.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick isolation: %v", err)
+	}
+	if decision.Band != wardbell.BandSendDirect || !decision.FloorApplied || !decision.Posted {
+		t.Fatalf("maintenance isolation decision = %+v, want send_direct floor", decision)
+	}
+}

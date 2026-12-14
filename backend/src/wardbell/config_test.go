@@ -1,6 +1,7 @@
 package wardbell
 
 import (
+	"math"
 	"strings"
 	"testing"
 )
@@ -58,6 +59,9 @@ func TestConfigValidationFailures(t *testing.T) {
 		{name: "family order mismatch", mutate: func(c *Config) { c.FamilyOrder = c.FamilyOrder[:5] }},
 		{name: "zero saturation", mutate: func(c *Config) { c.SaturationK = 0 }},
 		{name: "bad band order", mutate: func(c *Config) { c.Bands.GreyBelow = c.Bands.IgnoreBelow }},
+		{name: "infinite ignore band", mutate: func(c *Config) { c.Bands.IgnoreBelow = math.Inf(1) }},
+		{name: "infinite grey band", mutate: func(c *Config) { c.Bands.GreyBelow = math.Inf(1) }},
+		{name: "infinite floor threshold", mutate: func(c *Config) { c.Floors[0].XAbove = math.Inf(1) }},
 		{name: "unknown floor family", mutate: func(c *Config) { c.Floors[0].Family = "bogus" }},
 		{name: "unknown floor band", mutate: func(c *Config) { c.Floors[0].Band = "page" }},
 		{name: "duplicate floor", mutate: func(c *Config) { c.Floors = append(c.Floors, c.Floors[0]) }},

@@ -186,6 +186,7 @@ func TestInvalidWindowRejected(t *testing.T) {
 		{name: "negative value", mutate: func(w *Window) { w.Signals[0].Value = -1 }},
 		{name: "positive infinity", mutate: func(w *Window) { w.Signals[0].Value = math.Inf(1) }},
 		{name: "NaN baseline", mutate: func(w *Window) { w.Signals[0].BaselineMedian = math.NaN() }},
+		{name: "positive infinity baseline", mutate: func(w *Window) { w.Signals[0].BaselineMedian = math.Inf(1) }},
 		{name: "negative baseline", mutate: func(w *Window) { w.Signals[0].BaselineMedian = -1 }},
 		{name: "negative fires in baseline", mutate: func(w *Window) { w.Signals[0].FiresInBaseline = -1 }},
 		{name: "fires above windows", mutate: func(w *Window) { w.Signals[0].BaselineWindows = 1; w.Signals[0].FiresInBaseline = 2 }},
@@ -205,6 +206,9 @@ func TestInvalidWindowRejected(t *testing.T) {
 		}},
 		{name: "unknown family in sleeping laptop peers", mutate: func(w *Window) {
 			w.Context.SleepingLaptopPeersInvolved = map[string]int{"bogus": 1}
+		}},
+		{name: "non-excusable family in sleeping laptop peers", mutate: func(w *Window) {
+			w.Context.SleepingLaptopPeersInvolved = map[string]int{"lateral": 1}
 		}},
 		{name: "hour out of range", mutate: func(w *Window) { w.Context.HourLocal = 24 }},
 		{name: "weekday out of range", mutate: func(w *Window) { w.Context.Weekday = 7 }},
@@ -632,4 +636,97 @@ func familyByName(t *testing.T, output Output, id string) FamilyScore {
 func familyX(t *testing.T, output Output, id string) float64 {
 	t.Helper()
 	return familyByName(t, output, id).X
+}
+
+func TestBandBoundaries(t *testing.T) {
+	bands := Bands{IgnoreBelow: 15, GreyBelow: 40}
+	tests := []struct {
+		score float64
+		want  string
+	}{
+		{score: 0, want: BandIgnore},
+		{score: 14.999, want: BandIgnore},
+		{score: 15, want: BandGrey},
+		{score: 39.999, want: BandGrey},
+		{score: 40, want: BandSendDirect},
+		{score: 100, want: BandSendDirect},
+	}
+	for _, tc := range tests {
+		if got := bandForScore(tc.score, bands); got != tc.want {
+			t.Fatalf("bandForScore(%v) = %q, want %q", tc.score, got, tc.want)
+		}
+	}
+}
+
+func TestMaintenanceSuppressesAvailabilityFloor(t *testing.T) {
+	window := goldenWindow(obs("service_down", 1))
+	window.PeersInvolved = map[string]int{"availability": 1}
+	window.Context.MaintenanceWindow = true
+	output, err := Score(window)
+	if err != nil {
+		t.Fatalf("Score: %v", err)
+	}
+	if output.FloorApplied || output.Band != BandIgnore || output.Score != 0 {
+		t.Fatalf("maintenance must suppress availability and its floor: %+v", output)
+	}
+	if len(output.Filters) != 1 || output.Filters[0].ID != FilterMaintenanceWindow {
+		t.Fatalf("filters = %+v, want maintenance_window", output.Filters)
+	}
+	if len(output.Filters[0].Families) != 1 || output.Filters[0].Families[0] != "availability" {
+		t.Fatalf("filtered families = %v, want availability", output.Filters[0].Families)
+	}
+	foundSignal := false
+	for _, signal := range output.Filters[0].Signals {
+		if signal == "service_down" {
+			foundSignal = true
+		}
+	}
+	if !foundSignal {
+		t.Fatalf("filtered signals = %v, want service_down", output.Filters[0].Signals)
+	}
+}
+
+func TestConfidenceWithinRange(t *testing.T) {
+	t.Run("empty window", func(t *testing.T) {
+		output, err := Score(Window{})
+		if err != nil {
+			t.Fatalf("Score: %v", err)
+		}
+		if output.Confidence != 0 {
+			t.Fatalf("confidence = %v, want 0", output.Confidence)
+		}
+	})
+	t.Run("full window", func(t *testing.T) {
+		window := goldenWindow(
+			obs("lateral_drop_guest_to_all", 6.2972),
+			obs("endpoint_changes", 1.4766),
+			obs("rx_spike", 1500000),
+		)
+		window.DurationSeconds = 300
+		window.Samples = 12
+		window.PeersInvolved = map[string]int{"lateral": 4, "identity": 4, "data_movement": 4}
+		output, err := Score(window)
+		if err != nil {
+			t.Fatalf("Score: %v", err)
+		}
+		if output.Confidence < 0 || output.Confidence > 1 || math.Abs(output.Confidence-1) > 1e-9 {
+			t.Fatalf("full confidence = %v, want 1", output.Confidence)
+		}
+	})
+	t.Run("extreme window", func(t *testing.T) {
+		window := goldenWindow(obs("lateral_drop_guest_to_all", 1e300))
+		window.DurationSeconds = 1 << 30
+		window.Samples = 1 << 30
+		window.PeersInvolved = map[string]int{"lateral": 1 << 30}
+		output, err := Score(window)
+		if err != nil {
+			t.Fatalf("Score: %v", err)
+		}
+		if output.Confidence < 0 || output.Confidence > 1 {
+			t.Fatalf("confidence = %v, out of [0,1]", output.Confidence)
+		}
+		if math.IsNaN(output.Score) || math.IsInf(output.Score, 0) {
+			t.Fatalf("score = %v, want finite", output.Score)
+		}
+	})
 }
