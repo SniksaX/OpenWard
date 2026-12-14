@@ -84,6 +84,7 @@ type peerCollector struct {
 
 	peersActive   *prometheus.Desc
 	alwaysOn      *prometheus.Desc
+	age           *prometheus.Desc
 	endpointInfo  *prometheus.Desc
 	handshakeAge  *prometheus.Desc
 	receiveBytes  *prometheus.Desc
@@ -125,6 +126,11 @@ func newPeerCollector(collector stats.Collector) *peerCollector {
 			"Whether a peer's device type is expected to stay online (1) or may sleep (0).",
 			[]string{"peer", "zone"}, nil,
 		),
+		age: prometheus.NewDesc(
+			"openward_peer_age_seconds",
+			"Seconds since the peer was created.",
+			[]string{"peer", "zone"}, nil,
+		),
 		endpointInfo: prometheus.NewDesc(
 			"openward_peer_endpoint_info",
 			"Current WireGuard endpoint for an active peer; the value is 1 and the endpoint is the label.",
@@ -137,6 +143,7 @@ func newPeerCollector(collector stats.Collector) *peerCollector {
 func (c *peerCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.peersActive
 	ch <- c.alwaysOn
+	ch <- c.age
 	ch <- c.endpointInfo
 	ch <- c.handshakeAge
 	ch <- c.receiveBytes
@@ -170,15 +177,22 @@ func (c *peerCollector) Collect(ch chan<- prometheus.Metric) {
 	for _, zone := range allZones {
 		ch <- prometheus.MustNewConstMetric(c.peersActive, prometheus.GaugeValue, counts[zone], string(zone))
 	}
+	now := c.now().Unix()
 	for _, peer := range snapshot.Peers {
 		ch <- prometheus.MustNewConstMetric(c.alwaysOn, prometheus.GaugeValue, alwaysOnValue(peer.DeviceType), peer.Name, string(peer.Zone))
+		if !peer.CreatedAt.IsZero() {
+			age := now - peer.CreatedAt.Unix()
+			if age < 0 {
+				age = 0
+			}
+			ch <- prometheus.MustNewConstMetric(c.age, prometheus.GaugeValue, float64(age), peer.Name, string(peer.Zone))
+		}
 	}
 
 	if !snapshot.LiveStatsOK {
 		return
 	}
 
-	now := c.now().Unix()
 	for _, peer := range snapshot.Peers {
 		labels := []string{peer.Name, peer.IP, string(peer.Zone)}
 		if peer.LastHandshake != 0 {
