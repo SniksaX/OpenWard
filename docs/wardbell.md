@@ -88,7 +88,10 @@ Known harmless filters are applied before scoring and reported in the output:
   `service_down`, `always_on_silent` and `config_sync_failure`, so during
   maintenance the availability floor does not apply and only `isolation_breach`
   can alert. Maintenance is planned work, so this suppression is deliberate and
-  the filter is always reported in the output.
+  the filter is always reported in the output. In the service it is set from
+  `WARDBELL_MAINTENANCE_UNTIL` (RFC3339) and applies only while now is before
+  that time; empty, invalid or past values mean off. The Wardbell self-failure
+  alert is never suppressed by maintenance.
 - `sleeping_laptops`: excuses `identity` and `availability` signals only when
   every peer involved in that family is a sleeping laptop. The input carries a
   per-family map, `sleeping_laptop_peers_involved[family]`; a family is excused
@@ -120,7 +123,10 @@ Placeholder family weights `W_f` (sum 100):
 For each signal `s` in family `f`:
 
 - `idf_s = ln(1 + N / (1 + n_s))`, where `N = baseline_windows` and
-  `n_s = fires_in_baseline`.
+  `n_s = fires_in_baseline`. When `N` is 0 (no usable history), signals that
+  belong to a floor use the placeholder `idf_floor_uncalibrated` (1.0) instead,
+  so their `x` stays above 0 and the floor still sends; other signals keep
+  `idf_s = 0`. The output is then marked `uncalibrated`.
 - `intensity_s = clamp((value - baseline_median) / scale_s, 0, 1)`, where
   `scale_s` is the per-signal placeholder scale from the config.
 - `x_f = sum(idf_s * intensity_s)` over the observed signals in `f`.
@@ -165,22 +171,32 @@ subquery step equals the window, so `count_over_time` cannot exceed `N`.
 `N` is no longer stored in `queries.json`; the service rejects a window that
 does not divide 7d.
 
-The service also caps `N` at the available Prometheus history: the embedded
-`history` query is `min(count_over_time(up[7d]) / count_over_time(up[window]))`,
-floored to whole windows, and `N = min(7d / window, available)`. This is a
-calibration guard for a young Prometheus: without it every signal would look
-rare during the first days and scores would be inflated. With it, `N` is lower
-until 7 days of `up` history exist, so scores are lower and thresholds should
-not be trusted until then. If the history query yields no usable windows, `N` is
-0 and every signal scores 0, which is ignore with no floor; this is a startup
-condition, not a measurement. The history query depends on an `up` series being
-present in Prometheus.
+The service also caps `N` at the available Prometheus history. The embedded
+`history` query is `min(count_over_time(up{job="openward"}[7d]) /
+count_over_time(up{job="openward"}[window]))`, where `openward` is the
+placeholder `history_job` from `queries.json`; the job is validated and rendered
+with quoting, never read from the environment, so a newer unrelated scrape
+target cannot shrink `N`. The result is floored to whole windows and
+`N = min(7d / window, available)`. This is a calibration guard for a young
+Prometheus: without it every signal would look rare during the first days and
+scores would be inflated. With it, `N` is lower until 7 days of history exist,
+so scores are lower and thresholds should not be trusted until then.
+
+If the history query fails, returns no data, or yields no usable windows, `N` is
+0 and the output is marked `uncalibrated`. Floor signals (all `isolation_breach`
+signals and the availability floor signals) use the placeholder
+`idf_floor_uncalibrated` (1.0) so an isolation breach or outage still sends
+through its floor; other families score 0 and ignore. The `uncalibrated` flag is
+in the output, the alert annotation and the deterministic summary. This keeps
+zero or unavailable history from silencing the floor signals while keeping other
+families quiet.
 
 Placeholder constants, all in `backend/src/wardbell/config.json` unless noted:
 family weights (35/20/20/10/10/5), per-signal scales, `saturation_k` 1.2, bands
-15 and 40, both floors, and confidence constants (300 s, 4, 12, 3 and weights
-0.3/0.2/0.2/0.3). `queries.json` holds placeholder PromQL, firing thresholds,
-the 7d baseline span and the history query. Alert thresholds in
+15 and 40, both floors, `idf_floor_uncalibrated` 1.0, and confidence constants
+(300 s, 4, 12, 3 and weights 0.3/0.2/0.2/0.3). `queries.json` holds placeholder
+PromQL, firing thresholds, the 7d baseline span, the `history_job` placeholder
+(`openward`) and the history query. Alert thresholds in
 `observability/prometheus/rules/openward.rules.yml` are placeholders too. The
 always-on mapping (desktop on, mobile and unknown off) is a placeholder
 assumption. Synthetic trace labels are constructed, not measured.
@@ -278,7 +294,7 @@ The CI gate is deterministic: recorded scenario traces are replayed through dete
 | v0.7.0 | Firewall drop counters and an endpoint change counter; `METRICS_TOKEN` bearer auth for `/metrics` in addition to the admin-zone source check; Docker Compose stack with Prometheus, Alertmanager and Grafana on host networking with loopback-only listeners; alert rules for all five signals with thresholds still placeholders. Rules are matched by source and destination range, so `wg0.conf` generation is unchanged. No AI. |
 | v0.7.1 | Observability fixes: removed `no-new-privileges` after container exec failures, made the rendered Alertmanager config readable by the container user, added `--check-running`, a runtime smoke test and a secrets bootstrap script. |
 | v0.7.2 | VPN opt-in for the three dashboards, admin-only dashboard links, `scripts/observability.sh`, and the corresponding docs and checks. |
-| Now (wardbell/service-phase3) | Implemented: restricted availability floor, per-family sleeping-laptop counts, per-observation scoring with deterministic order, baseline windows computed from the service window and capped by available Prometheus history, peer age metric, `wardbell:always_on_silent` and `wardbell:young_peer` recording rules; Wardbell service (`serve`, `once`), embedded PromQL query config, Alertmanager posting, dedup and resolve, fail-open self-failure alert, duplicate-key rejection, `active` mode gated on a real verifier, package docs and deployment docs. |
+| Now (wardbell/service-phase3) | Implemented: restricted availability floor, per-family sleeping-laptop counts, per-observation scoring with deterministic order, baseline windows computed from the service window and capped by job-scoped Prometheus history, uncalibrated idf floor for floor signals, maintenance end time, peer age metric, `wardbell:always_on_silent` and `wardbell:young_peer` recording rules; Wardbell service (`serve`, `once`), embedded PromQL query config, Alertmanager posting, dedup and resolve, fail-open self-failure alert, duplicate-key rejection, `active` mode gated on a real verifier, package docs and deployment docs. |
 | Still missing | The verifier model call, provider budget, prompt and shadow logging; suppression (no verifier exists); real fault-injection scripts and recorded real traces; SSH auth log metrics; per-peer firewall drops; any evaluation or fine-tuning; a per-family sleeping-laptop data source for the service. |
 | v0.8.0 | Fault-injection scripts, recorded real traces, model evaluation (prompted and fine-tuned) against the deterministic scorer, and threshold calibration from the recorded traces. |
 | Later | AI verifier in shadow mode on the gateway, evaluation of the three systems, fine-tuning if needed. |

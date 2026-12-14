@@ -15,6 +15,9 @@ All notable changes to OpenWard are documented in this file.
 - `openward_peer_age_seconds{peer,zone}` and the `wardbell:always_on_silent` and `wardbell:young_peer` recording rules with promtool tests.
 - Wardbell service (`serve`, `once`) with embedded PromQL query config, Alertmanager posting, deduplication, resolve, fail-open self-failure alert and a noop verifier; deployment instructions in `docs/operations.md`.
 - Wardbell service computes baseline window counts from `WARDBELL_WINDOW`, rejects `WARDBELL_MODE=active` until a real verifier exists, and rejects duplicate signal IDs in configuration and query JSON; the self-failure alert uses severity `warning`.
+- Uncalibrated history fallback: when available baseline windows are 0 or the history query fails or returns no data, floor signals use the placeholder `idf_floor_uncalibrated` (1.0) so isolation breaches and floor signals still send, and the output, alert annotation and summary carry `uncalibrated`; other families stay at 0 and ignore.
+- Job-scoped baseline history query with validated placeholder `history_job` (`openward`), rendered with quoting so unrelated scrape targets cannot shrink N and no environment value is injected into PromQL.
+- `WARDBELL_MAINTENANCE_UNTIL` (RFC3339, empty means off) replaces the on/off maintenance flag; maintenance applies only while the clock is before the end time, and invalid or past values mean off. The self-failure alert is never suppressed by maintenance.
 
 ### Changed
 

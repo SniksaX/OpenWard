@@ -292,19 +292,23 @@ WARDBELL_ALERTMANAGER_URL=http://127.0.0.1:9093
 WARDBELL_INTERVAL=60s
 WARDBELL_WINDOW=15m
 WARDBELL_MODE=shadow
-WARDBELL_MAINTENANCE=off
+WARDBELL_MAINTENANCE_UNTIL=
 ```
 
 Modes: `off` posts nothing; `shadow` (default) prints one JSON decision line per
 tick and also posts every non-ignore candidate. `active` is rejected at startup
 with a clear error until a real verifier exists, because the noop verifier fails
 open. There is no suppression in this phase; the service package has a single
-`activeModeEnabled` switch to flip when a real verifier is ready. `WARDBELL_MAINTENANCE=on` sets the maintenance filter
-for every tick; `off` is the default. During maintenance every family except
+`activeModeEnabled` switch to flip when a real verifier is ready.
+`WARDBELL_MAINTENANCE_UNTIL` is an RFC3339 end time (for example
+`2026-12-15T02:00:00+01:00`); it is empty by default. Maintenance applies only
+while the service clock is before that time. An empty, invalid or past value
+means maintenance is off. During maintenance every family except
 `isolation_breach` is filtered, including `availability` and its floor signals
 `service_down`, `always_on_silent` and `config_sync_failure`; only
 `isolation_breach` can alert, and the availability floor does not apply. The
-service sends an empty `sleeping_laptop_peers_involved` map because no per-family
+Wardbell self-failure alert is never suppressed by maintenance. The service
+sends an empty `sleeping_laptop_peers_involved` map because no per-family
 sleeping-laptop data source exists yet, so identity and availability are never
 excused by that filter from the service.
 
@@ -323,8 +327,8 @@ prints a `self_failure` decision and posts nothing. Then start the service and
 enable it, and switch `WARDBELL_MODE` by editing the env file and restarting.
 In shadow mode the alert posted to Alertmanager has labels
 `alertname=Wardbell`, `severity`, `family`, `band`; annotations hold the score,
-confidence, top family scores, per-window peer refs (`p1..pn`) and the
-deterministic template summary. Prometheus or Alertmanager failures fail open:
+confidence, `uncalibrated`, top family scores, per-window peer refs (`p1..pn`)
+and the deterministic template summary (which also states `uncalibrated`). Prometheus or Alertmanager failures fail open:
 Prometheus read failures post a `WardbellSelfFailure` alert with
 `band=fail_open`, and Alertmanager post failures are retried on the next tick.
 A repeated band and top family is not re-posted within 10 minutes, and an active
@@ -336,13 +340,19 @@ data: the baseline queries use `quantile_over_time(0.5, ...[7d:window])` and
 `count_over_time(...[7d:window])`, with the subquery step equal to the window.
 `baseline_windows` is computed as 7d / `WARDBELL_WINDOW` (2016 at 5m, 672 at
 15m, 336 at 30m), and the window must divide 7d. It is then capped at the
-available history windows from `min(count_over_time(up[7d]) /
-count_over_time(up[window]))`, floored, so a young Prometheus uses a smaller N
-and scores are lower rather than inflated. If the history query yields no usable
-windows, N is 0, every signal scores 0 and nothing alerts (no floor) until `up`
-history exists. This history query depends on an `up` series being present.
-Before 7 days of data the baseline medians and fire counts are incomplete and
-scores are not meaningful.
+available history windows from the job-scoped query `min(count_over_time(
+up{job="openward"}[7d]) / count_over_time(up{job="openward"}[window]))`,
+floored, so a young Prometheus or a newer unrelated scrape target does not
+shrink N. The job value `openward` is a validated placeholder from the embedded
+`queries.json` and is rendered with quoting; it is not read from the environment.
+If the history query fails, returns no data, or yields no usable windows, N is 0
+and the result is marked `uncalibrated`: floor signals (all `isolation_breach`
+signals and the availability floor signals `service_down`, `always_on_silent`
+and `config_sync_failure`) use the placeholder `idf_floor_uncalibrated` (1.0) so
+their `x` stays above 0 and their floor still sends; other families score 0 and
+ignore. The alert annotation and summary carry the `uncalibrated` flag. Before
+7 days of data the baseline medians and fire counts are incomplete and scores
+are not meaningful.
 
 ## Troubleshooting
 
