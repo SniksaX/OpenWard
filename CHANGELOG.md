@@ -11,10 +11,13 @@ All notable changes to OpenWard are documented in this file.
 - API denial counters and a failed login counter with a closed reason set and no username or IP labels.
 - Wardbell deterministic scoring package with embedded placeholder configuration, bands, floors, harmless-cause filters, confidence, verifier contract and fail-open gate.
 - Synthetic trace corpus, deterministic generator, replay command with a golden baseline, and a Wardbell CI workflow.
+- The availability floor restricted to `service_down`, `always_on_silent` and `config_sync_failure`; repeated observations of one signal are allowed and saturate below the family weight.
+- `openward_peer_age_seconds{peer,zone}` and the `wardbell:always_on_silent` and `wardbell:young_peer` recording rules with promtool tests.
+- Wardbell service (`serve`, `once`) with embedded PromQL query config, Alertmanager posting, deduplication, resolve, fail-open self-failure alert and a noop verifier; deployment instructions in `docs/operations.md`.
 
 ### Changed
 
-- `docs/wardbell.md` sections 3 to 6 and 9 describe the implemented families, formula, bands, filters, verifier contract and remaining work. Nothing is measured yet.
+- `docs/wardbell.md` sections 3 to 6 and 9 describe the implemented families, formula, bands, restricted floors, filters, verifier contract, service and remaining work. Nothing is measured yet.
 
 ## 0.7.2 - 2026-12-12
 
