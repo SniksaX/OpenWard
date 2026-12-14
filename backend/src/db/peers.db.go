@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"openward/src/types"
+	"time"
 )
 
 type PeersRepo struct {
@@ -197,7 +198,7 @@ func (p *PeersRepo) AllocateAndInsertPeer(role types.NetworkRole, build func(all
 }
 
 func (p *PeersRepo) GetActivePeers() ([]types.Peer, error) {
-	query := `SELECT name, ip_address, public_key, device_type, network_role FROM peers WHERE status = 'active'`
+	query := `SELECT name, ip_address, public_key, device_type, network_role, CAST(created_at AS TEXT) FROM peers WHERE status = 'active'`
 	rows, err := p.db.Query(query)
 	if err != nil {
 		return nil, err
@@ -207,8 +208,12 @@ func (p *PeersRepo) GetActivePeers() ([]types.Peer, error) {
 	var peers []types.Peer
 	for rows.Next() {
 		var peer types.Peer
-		if err := rows.Scan(&peer.Name, &peer.IPAddress, &peer.PublicKey, &peer.DeviceType, &peer.NetworkRole); err != nil {
+		var createdAt sql.NullString
+		if err := rows.Scan(&peer.Name, &peer.IPAddress, &peer.PublicKey, &peer.DeviceType, &peer.NetworkRole, &createdAt); err != nil {
 			return nil, err
+		}
+		if createdAt.Valid {
+			peer.CreatedAt = parseSQLiteCreatedAt(createdAt.String)
 		}
 		peers = append(peers, peer)
 	}
@@ -216,6 +221,24 @@ func (p *PeersRepo) GetActivePeers() ([]types.Peer, error) {
 		return nil, fmt.Errorf("failed to iterate active peers: %w", err)
 	}
 	return peers, nil
+}
+
+// parseSQLiteCreatedAt parses the text form of a SQLite created_at value. A
+// missing or unparsable value returns the zero time so callers can omit it.
+func parseSQLiteCreatedAt(value string) time.Time {
+	layouts := []string{
+		"2006-01-02 15:04:05",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02T15:04:05Z07:00",
+		"2006-01-02 15:04:05-07:00",
+		time.RFC3339Nano,
+	}
+	for _, layout := range layouts {
+		if parsed, err := time.Parse(layout, value); err == nil {
+			return parsed.UTC()
+		}
+	}
+	return time.Time{}
 }
 
 func (p *PeersRepo) GetPeersByUserID(userID int) ([]types.Peer, error) {
