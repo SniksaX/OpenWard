@@ -8,9 +8,11 @@ import (
 	"strings"
 	"sync"
 	"text/template"
+	"time"
 	"unicode"
 
 	"openward/src/db"
+	"openward/src/host"
 	"openward/src/types"
 )
 
@@ -120,9 +122,12 @@ func sanitizePeerName(name string) string {
 // publish a stale peer list.
 var syncWgConfigMu sync.Mutex
 
-func SyncWgConfig(repo *db.PeersRepo) error {
+func SyncWgConfig(repo *db.PeersRepo) (err error) {
 	syncWgConfigMu.Lock()
 	defer syncWgConfigMu.Unlock()
+	defer func() {
+		host.RecordWGConfigSync(err == nil, time.Now())
+	}()
 
 	peers, err := repo.GetActivePeers()
 	if err != nil {
