@@ -463,11 +463,18 @@ func (s *Service) collectWindow(ctx context.Context) (wardbell.Window, error) {
 	if err != nil {
 		return wardbell.Window{}, err
 	}
+	token, err := windowToken(s.cfg.Window)
+	if err != nil {
+		return wardbell.Window{}, err
+	}
 	// History is a calibration aid, not a hard dependency. If the history
 	// query fails or returns nothing, use zero available windows so floor
 	// signals fall back to the uncalibrated idf floor instead of silencing.
+	// The history query is scoped to the validated OpenWard job label and the
+	// job comes only from the embedded query config, never from the environment.
 	available := 0
-	if historyValue, historyErr := s.query(ctx, s.queries.History); historyErr == nil {
+	historyExpression := wardbell.RenderHistoryQuery(s.queries.History, token, s.queries.HistoryJob)
+	if historyValue, historyErr := s.queryExpression(ctx, historyExpression); historyErr == nil {
 		if count, err := availableWindows(historyValue); err == nil {
 			available = count
 		}
@@ -572,7 +579,10 @@ func (s *Service) query(ctx context.Context, template string) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	expression := wardbell.RenderQuery(template, token)
+	return s.queryExpression(ctx, wardbell.RenderQuery(template, token))
+}
+
+func (s *Service) queryExpression(ctx context.Context, expression string) (float64, error) {
 	endpoint := strings.TrimRight(s.cfg.PrometheusURL, "/") + "/api/v1/query?" + url.Values{"query": {expression}}.Encode()
 	requestCtx, cancel := context.WithTimeout(ctx, HTTPTimeout)
 	defer cancel()

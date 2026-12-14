@@ -7,17 +7,25 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 )
 
+// JobPlaceholder is the token replaced by the quoted history job label.
+const JobPlaceholder = "{{job}}"
+
 // QueryConfig holds the placeholder PromQL templates for each signal and
-// family. Templates use the placeholder token {{window}}.
+// family. Templates use the placeholder tokens {{window}} and {{job}}.
 type QueryConfig struct {
 	Placeholders bool `json:"placeholders"`
 	// History estimates how many complete windows of real Prometheus history
-	// exist in the 7d baseline, so baseline_windows can be capped.
-	History  string                   `json:"history"`
+	// exist in the 7d baseline, so baseline_windows can be capped. It must be
+	// scoped to HistoryJob so an unrelated newer target cannot shrink N.
+	History    string `json:"history"`
+	HistoryJob string `json:"history_job"`
+	// HistoryJob is a placeholder label value matching only the OpenWard
+	// scrape job. It is validated and rendered with strconv.Quote.
 	Signals  map[string]SignalQueries `json:"signals"`
 	Families map[string]FamilyQueries `json:"families"`
 }
@@ -28,7 +36,6 @@ type SignalQueries struct {
 	Value           string `json:"value"`
 	BaselineMedian  string `json:"baseline_median"`
 	FiresInBaseline string `json:"fires_in_baseline"`
-	BaselineWindows int    `json:"baseline_windows"`
 }
 
 // FamilyQueries are the instant queries for one family's peers and samples.
@@ -58,7 +65,7 @@ func DefaultQueries() (QueryConfig, error) {
 }
 
 func cloneQueries(q QueryConfig) QueryConfig {
-	out := QueryConfig{Placeholders: q.Placeholders, History: q.History}
+	out := QueryConfig{Placeholders: q.Placeholders, History: q.History, HistoryJob: q.HistoryJob}
 	out.Signals = make(map[string]SignalQueries, len(q.Signals))
 	for key, value := range q.Signals {
 		out.Signals[key] = value
@@ -96,14 +103,21 @@ func (q QueryConfig) Validate() error {
 	if !q.Placeholders {
 		return errors.New("wardbell: queries must declare placeholders true")
 	}
+	if !validHistoryJob(q.HistoryJob) {
+		return fmt.Errorf("wardbell: history_job %q must be a simple label value", q.HistoryJob)
+	}
 	if strings.TrimSpace(q.History) == "" {
 		return errors.New("wardbell: history query is empty")
 	}
 	if !strings.Contains(q.History, "{{window}}") || !strings.Contains(q.History, "[7d]") {
 		return errors.New("wardbell: history query must use [7d] and the {{window}} placeholder")
 	}
-	if err := validateQuery(q.History, "history", "history"); err != nil {
-		return err
+	if !strings.Contains(q.History, JobPlaceholder) {
+		return errors.New("wardbell: history query must reference the job placeholder")
+	}
+	rendered := RenderHistoryQuery(q.History, "15m", q.HistoryJob)
+	if strings.TrimSpace(rendered) == "" || strings.Contains(rendered, "{{") || strings.Contains(rendered, "}}") {
+		return errors.New("wardbell: history query has an unknown placeholder")
 	}
 	cfg, err := DefaultConfig()
 	if err != nil {
@@ -181,4 +195,28 @@ func validateQuery(template, field, owner string) error {
 // RenderQuery substitutes the placeholder window token.
 func RenderQuery(template, window string) string {
 	return strings.ReplaceAll(template, "{{window}}", window)
+}
+
+// RenderHistoryQuery substitutes the window and renders the validated job
+// label value as a quoted PromQL string, so the label cannot inject PromQL.
+func RenderHistoryQuery(template, window, job string) string {
+	rendered := RenderQuery(template, window)
+	return strings.ReplaceAll(rendered, JobPlaceholder, strconv.Quote(job))
+}
+
+// validHistoryJob accepts a simple scrape job label value. The value comes only
+// from embedded queries.json and never from the environment.
+func validHistoryJob(job string) bool {
+	if len(job) == 0 || len(job) > 128 {
+		return false
+	}
+	for i, r := range job {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r == '_':
+		case i > 0 && (r >= '0' && r <= '9' || r == '.' || r == '-'):
+		default:
+			return false
+		}
+	}
+	return true
 }

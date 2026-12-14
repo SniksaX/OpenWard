@@ -1,6 +1,7 @@
 {
   "placeholders": true,
-  "history": "min(count_over_time(up[7d]) / count_over_time(up[{{window}}]))",
+  "history_job": "openward",
+  "history": "min(count_over_time(up{job={{job}}}[7d]) / count_over_time(up{job={{job}}}[{{window}}]))",
   "signals": {
     "mirror_drop_server_to_admin": {
       "value": "increase(openward_firewall_drops_total{signal=\"mirror\",rule=\"server_to_admin\"}[{{window}}])",
