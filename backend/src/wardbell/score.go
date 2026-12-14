@@ -49,6 +49,15 @@ func (c Config) Score(window Window) (Output, error) {
 		})
 	}
 
+	uncalibrated := false
+	for _, signal := range window.Signals {
+		if signal.BaselineWindows == 0 {
+			uncalibrated = true
+			break
+		}
+	}
+	floorSignals := c.floorSignalSet()
+
 	filtered := make(map[string]bool, len(observations))
 	filters := make([]FilterApplication, 0, 2)
 
@@ -120,6 +129,9 @@ func (c Config) Score(window Window) (Output, error) {
 			}
 			for _, signal := range observations[id] {
 				idf := math.Log(1 + float64(signal.BaselineWindows)/(1+float64(signal.FiresInBaseline)))
+				if signal.BaselineWindows == 0 && floorSignals[id] {
+					idf = c.IDFFloorUncalibrated
+				}
 				intensity := clamp((signal.Value-signal.BaselineMedian)/c.Scales[id], 0, 1)
 				x += idf * intensity
 				scores = append(scores, SignalScore{ID: id, Idf: idf, Intensity: intensity})
@@ -169,11 +181,30 @@ FloorLoop:
 	return Output{
 		Score:        total,
 		Confidence:   c.confidence(window, familiesFired),
+		Uncalibrated: uncalibrated,
 		Band:         band,
 		FloorApplied: floorApplied,
 		Families:     families,
 		Filters:      filters,
 	}, nil
+}
+
+// floorSignalSet returns every signal that can trigger a floor: any signal of a
+// floor with no floor_signals (isolation_breach) and the listed floor_signals.
+func (c Config) floorSignalSet() map[string]bool {
+	set := make(map[string]bool)
+	for _, floor := range c.Floors {
+		if len(floor.Signals) == 0 {
+			for _, id := range c.Families[floor.Family] {
+				set[id] = true
+			}
+			continue
+		}
+		for _, id := range floor.Signals {
+			set[id] = true
+		}
+	}
+	return set
 }
 
 // bandForScore applies the closed band boundaries: a score exactly equal to

@@ -234,6 +234,7 @@ type Decision struct {
 	Band            string                   `json:"band"`
 	Score           float64                  `json:"score"`
 	Confidence      float64                  `json:"confidence"`
+	Uncalibrated    bool                     `json:"uncalibrated,omitempty"`
 	FloorApplied    bool                     `json:"floor_applied"`
 	TopFamily       string                   `json:"top_family"`
 	Action          string                   `json:"action"`
@@ -328,6 +329,7 @@ func (s *Service) Once(ctx context.Context) (Decision, error) {
 	decision.Band = ev.output.Band
 	decision.Score = ev.output.Score
 	decision.Confidence = ev.output.Confidence
+	decision.Uncalibrated = ev.output.Uncalibrated
 	decision.FloorApplied = ev.output.FloorApplied
 	decision.TopFamily = topFamily(ev.output)
 	switch decision.Band {
@@ -371,6 +373,7 @@ func (s *Service) Tick(ctx context.Context) (Decision, error) {
 	decision.Band = ev.output.Band
 	decision.Score = ev.output.Score
 	decision.Confidence = ev.output.Confidence
+	decision.Uncalibrated = ev.output.Uncalibrated
 	decision.FloorApplied = ev.output.FloorApplied
 	decision.TopFamily = topFamily(ev.output)
 
@@ -460,13 +463,14 @@ func (s *Service) collectWindow(ctx context.Context) (wardbell.Window, error) {
 	if err != nil {
 		return wardbell.Window{}, err
 	}
-	historyValue, err := s.query(ctx, s.queries.History)
-	if err != nil {
-		return wardbell.Window{}, fmt.Errorf("history: %w", err)
-	}
-	available, err := availableWindows(historyValue)
-	if err != nil {
-		return wardbell.Window{}, fmt.Errorf("history: %w", err)
+	// History is a calibration aid, not a hard dependency. If the history
+	// query fails or returns nothing, use zero available windows so floor
+	// signals fall back to the uncalibrated idf floor instead of silencing.
+	available := 0
+	if historyValue, historyErr := s.query(ctx, s.queries.History); historyErr == nil {
+		if count, err := availableWindows(historyValue); err == nil {
+			available = count
+		}
 	}
 	if available < windows {
 		windows = available
@@ -781,11 +785,12 @@ func normalAlert(window wardbell.Window, output wardbell.Output) (map[string]str
 		"band":      output.Band,
 	}
 	annotations := map[string]string{
-		"score":      strconv.FormatFloat(output.Score, 'f', 2, 64),
-		"confidence": strconv.FormatFloat(output.Confidence, 'f', 2, 64),
-		"families":   topFamilyScores(output, PlaceholderTopFamilies),
-		"peers":      peerRefs(window),
-		"summary":    wardbell.SummaryFromScore(window, output),
+		"score":        strconv.FormatFloat(output.Score, 'f', 2, 64),
+		"confidence":   strconv.FormatFloat(output.Confidence, 'f', 2, 64),
+		"uncalibrated": strconv.FormatBool(output.Uncalibrated),
+		"families":     topFamilyScores(output, PlaceholderTopFamilies),
+		"peers":        peerRefs(window),
+		"summary":      wardbell.SummaryFromScore(window, output),
 	}
 	return labels, annotations
 }

@@ -58,6 +58,7 @@ type FilterApplication struct {
 type Output struct {
 	Score        float64             `json:"score"`
 	Confidence   float64             `json:"confidence"`
+	Uncalibrated bool                `json:"uncalibrated"`
 	Band         string              `json:"band"`
 	FloorApplied bool                `json:"floor_applied"`
 	Families     []FamilyScore       `json:"families"`

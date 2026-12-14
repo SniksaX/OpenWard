@@ -60,9 +60,12 @@ type Config struct {
 	Families     map[string][]string `json:"families"`
 	Scales       map[string]float64  `json:"scales"`
 	SaturationK  float64             `json:"saturation_k"`
-	Bands        Bands               `json:"bands"`
-	Floors       []Floor             `json:"floors"`
-	Confidence   ConfidenceConfig    `json:"confidence"`
+	// IDFFloorUncalibrated is the placeholder idf for floor signals when the
+	// baseline history is unavailable.
+	IDFFloorUncalibrated float64          `json:"idf_floor_uncalibrated"`
+	Bands                Bands            `json:"bands"`
+	Floors               []Floor          `json:"floors"`
+	Confidence           ConfidenceConfig `json:"confidence"`
 }
 
 var (
@@ -194,6 +197,9 @@ func (c Config) Validate() error {
 
 	if math.IsNaN(c.SaturationK) || math.IsInf(c.SaturationK, 0) || c.SaturationK <= 0 {
 		return errors.New("wardbell: saturation_k must be positive")
+	}
+	if math.IsNaN(c.IDFFloorUncalibrated) || math.IsInf(c.IDFFloorUncalibrated, 0) || c.IDFFloorUncalibrated <= 0 {
+		return errors.New("wardbell: idf_floor_uncalibrated must be positive")
 	}
 	if math.IsNaN(c.Bands.IgnoreBelow) || math.IsInf(c.Bands.IgnoreBelow, 0) || c.Bands.IgnoreBelow < 0 {
 		return errors.New("wardbell: bands.ignore_below must be finite and non-negative")
