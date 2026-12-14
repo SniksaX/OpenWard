@@ -163,14 +163,7 @@ FloorLoop:
 		}
 	}
 	if !floorApplied {
-		switch {
-		case total < c.Bands.IgnoreBelow:
-			band = BandIgnore
-		case total < c.Bands.GreyBelow:
-			band = BandGrey
-		default:
-			band = BandSendDirect
-		}
+		band = bandForScore(total, c.Bands)
 	}
 
 	return Output{
@@ -181,6 +174,19 @@ FloorLoop:
 		Families:     families,
 		Filters:      filters,
 	}, nil
+}
+
+// bandForScore applies the closed band boundaries: a score exactly equal to
+// ignore_below is grey and a score exactly equal to grey_below is send_direct.
+func bandForScore(score float64, bands Bands) string {
+	switch {
+	case score < bands.IgnoreBelow:
+		return BandIgnore
+	case score < bands.GreyBelow:
+		return BandGrey
+	default:
+		return BandSendDirect
+	}
 }
 
 // confidence is a placeholder weighted mean of four saturating terms. A single
@@ -232,6 +238,9 @@ func validateWindow(c Config, window Window) error {
 	for family, count := range window.Context.SleepingLaptopPeersInvolved {
 		if _, ok := c.Families[family]; !ok {
 			return fmt.Errorf("wardbell: unknown family %q in sleeping_laptop_peers_involved", family)
+		}
+		if family != "identity" && family != "availability" {
+			return fmt.Errorf("wardbell: family %q cannot be excused by sleeping_laptop_peers_involved", family)
 		}
 		if count < 0 {
 			return fmt.Errorf("wardbell: sleeping_laptop_peers_involved[%q] must be non-negative", family)

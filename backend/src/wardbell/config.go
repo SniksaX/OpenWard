@@ -195,11 +195,11 @@ func (c Config) Validate() error {
 	if math.IsNaN(c.SaturationK) || math.IsInf(c.SaturationK, 0) || c.SaturationK <= 0 {
 		return errors.New("wardbell: saturation_k must be positive")
 	}
-	if math.IsNaN(c.Bands.IgnoreBelow) || c.Bands.IgnoreBelow < 0 {
-		return errors.New("wardbell: bands.ignore_below must be non-negative")
+	if math.IsNaN(c.Bands.IgnoreBelow) || math.IsInf(c.Bands.IgnoreBelow, 0) || c.Bands.IgnoreBelow < 0 {
+		return errors.New("wardbell: bands.ignore_below must be finite and non-negative")
 	}
-	if math.IsNaN(c.Bands.GreyBelow) || c.Bands.GreyBelow <= c.Bands.IgnoreBelow {
-		return errors.New("wardbell: bands.grey_below must be above bands.ignore_below")
+	if math.IsNaN(c.Bands.GreyBelow) || math.IsInf(c.Bands.GreyBelow, 0) || c.Bands.GreyBelow <= c.Bands.IgnoreBelow {
+		return errors.New("wardbell: bands.grey_below must be finite and above bands.ignore_below")
 	}
 
 	if len(c.Floors) == 0 {
@@ -215,8 +215,8 @@ func (c Config) Validate() error {
 			return fmt.Errorf("wardbell: duplicate floor for family %q", floor.Family)
 		}
 		floorFamilies[floor.Family] = true
-		if math.IsNaN(floor.XAbove) || floor.XAbove < 0 {
-			return fmt.Errorf("wardbell: floor x_above for %q must be non-negative", floor.Family)
+		if math.IsNaN(floor.XAbove) || math.IsInf(floor.XAbove, 0) || floor.XAbove < 0 {
+			return fmt.Errorf("wardbell: floor x_above for %q must be finite and non-negative", floor.Family)
 		}
 		switch floor.Band {
 		case BandIgnore, BandGrey, BandSendDirect:
