@@ -20,6 +20,12 @@ All notable changes to OpenWard are documented in this file.
 
 - `docs/wardbell.md` sections 3 to 6 and 9 describe the implemented families, formula, bands, restricted floors, filters, verifier contract, service and remaining work. Nothing is measured yet.
 
+### Fixed
+
+- The sleeping-laptop filter now uses per-family counts (`sleeping_laptop_peers_involved`), so sleeping laptops elsewhere cannot excuse a non-laptop peer in identity or availability.
+- Repeated observations of one signal ID are each scored with their own value, baseline median, fire count and baseline windows; the output signal order is deterministic.
+- Baseline windows are capped by the available Prometheus history so a young baseline does not inflate scores; maintenance suppresses the availability floor with the rest of the non-isolation families, and band boundaries and finite configuration checks are covered by tests.
+
 ## 0.7.2 - 2026-12-12
 
 ### Added

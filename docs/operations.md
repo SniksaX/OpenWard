@@ -300,8 +300,13 @@ tick and also posts every non-ignore candidate. `active` is rejected at startup
 with a clear error until a real verifier exists, because the noop verifier fails
 open. There is no suppression in this phase; the service package has a single
 `activeModeEnabled` switch to flip when a real verifier is ready. `WARDBELL_MAINTENANCE=on` sets the maintenance filter
-for every tick; `off` is the default. Sleeping laptops are not inferred by the
-service yet.
+for every tick; `off` is the default. During maintenance every family except
+`isolation_breach` is filtered, including `availability` and its floor signals
+`service_down`, `always_on_silent` and `config_sync_failure`; only
+`isolation_breach` can alert, and the availability floor does not apply. The
+service sends an empty `sleeping_laptop_peers_involved` map because no per-family
+sleeping-laptop data source exists yet, so identity and availability are never
+excused by that filter from the service.
 
 Run `once` first. It evaluates a single window, prints one JSON decision and
 posts nothing. Build the binary with
@@ -316,7 +321,7 @@ Check the printed JSON: `band` is `ignore`, `grey` or `send_direct` (or
 and `action` is `ignore`, `notify` or `none`. If Prometheus is down, `once`
 prints a `self_failure` decision and posts nothing. Then start the service and
 enable it, and switch `WARDBELL_MODE` by editing the env file and restarting.
-In shadow and active mode the alert posted to Alertmanager has labels
+In shadow mode the alert posted to Alertmanager has labels
 `alertname=Wardbell`, `severity`, `family`, `band`; annotations hold the score,
 confidence, top family scores, per-window peer refs (`p1..pn`) and the
 deterministic template summary. Prometheus or Alertmanager failures fail open:
@@ -330,8 +335,14 @@ Do not trust any threshold until Prometheus has at least 7 days of baseline
 data: the baseline queries use `quantile_over_time(0.5, ...[7d:window])` and
 `count_over_time(...[7d:window])`, with the subquery step equal to the window.
 `baseline_windows` is computed as 7d / `WARDBELL_WINDOW` (2016 at 5m, 672 at
-15m, 336 at 30m), and the window must divide 7d. Before 7 days of data the
-baseline medians and fire counts are incomplete and scores are not meaningful.
+15m, 336 at 30m), and the window must divide 7d. It is then capped at the
+available history windows from `min(count_over_time(up[7d]) /
+count_over_time(up[window]))`, floored, so a young Prometheus uses a smaller N
+and scores are lower rather than inflated. If the history query yields no usable
+windows, N is 0, every signal scores 0 and nothing alerts (no floor) until `up`
+history exists. This history query depends on an `up` series being present.
+Before 7 days of data the baseline medians and fire counts are incomplete and
+scores are not meaningful.
 
 ## Troubleshooting
 
