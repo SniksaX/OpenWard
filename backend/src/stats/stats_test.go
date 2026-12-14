@@ -28,8 +28,8 @@ func (f fakeLive) LivePeerStats() ([]types.LivePeerStats, error) {
 
 func TestCollectorSnapshot(t *testing.T) {
 	peers := []types.Peer{
-		{Name: "alpha", IPAddress: "10.200.200.2", PublicKey: "pk-alpha", NetworkRole: types.RoleAdmin},
-		{Name: "beta", IPAddress: "10.200.200.100", PublicKey: "pk-beta", NetworkRole: types.RoleEmployee},
+		{Name: "alpha", IPAddress: "10.200.200.2", PublicKey: "pk-alpha", DeviceType: types.Desktop, NetworkRole: types.RoleAdmin},
+		{Name: "beta", IPAddress: "10.200.200.100", PublicKey: "pk-beta", DeviceType: types.Mobile, NetworkRole: types.RoleEmployee},
 	}
 	live := []types.LivePeerStats{
 		{PublicKey: "pk-alpha", Endpoint: "203.0.113.7:51820", LastHandshake: 1700000000, TransferRX: 11, TransferTX: 22},
@@ -50,8 +50,8 @@ func TestCollectorSnapshot(t *testing.T) {
 			peers: peers,
 			live:  live,
 			wantPeers: []Peer{
-				{Name: "alpha", IP: "10.200.200.2", Zone: types.RoleAdmin, Endpoint: "203.0.113.7:51820", LastHandshake: 1700000000, RX: 11, TX: 22},
-				{Name: "beta", IP: "10.200.200.100", Zone: types.RoleEmployee},
+				{Name: "alpha", IP: "10.200.200.2", Zone: types.RoleAdmin, DeviceType: types.Desktop, Endpoint: "203.0.113.7:51820", LastHandshake: 1700000000, RX: 11, TX: 22},
+				{Name: "beta", IP: "10.200.200.100", Zone: types.RoleEmployee, DeviceType: types.Mobile},
 			},
 			wantLiveOK: true,
 		},
@@ -59,7 +59,7 @@ func TestCollectorSnapshot(t *testing.T) {
 			name:       "live stats error keeps database rows",
 			peers:      peers,
 			liveErr:    errors.New("wgctrl unavailable"),
-			wantPeers:  []Peer{{Name: "alpha", IP: "10.200.200.2", Zone: types.RoleAdmin}, {Name: "beta", IP: "10.200.200.100", Zone: types.RoleEmployee}},
+			wantPeers:  []Peer{{Name: "alpha", IP: "10.200.200.2", Zone: types.RoleAdmin, DeviceType: types.Desktop}, {Name: "beta", IP: "10.200.200.100", Zone: types.RoleEmployee, DeviceType: types.Mobile}},
 			wantLiveOK: false,
 		},
 		{
@@ -102,7 +102,7 @@ func TestCollectorSnapshot(t *testing.T) {
 
 func TestPeerSnapshotHasNoSensitiveFields(t *testing.T) {
 	peerType := reflect.TypeOf(Peer{})
-	wantFields := []string{"Name", "IP", "Zone", "Endpoint", "LastHandshake", "RX", "TX"}
+	wantFields := []string{"Name", "IP", "Zone", "DeviceType", "Endpoint", "LastHandshake", "RX", "TX"}
 	if peerType.NumField() != len(wantFields) {
 		t.Fatalf("Peer has %d fields, want %d", peerType.NumField(), len(wantFields))
 	}
