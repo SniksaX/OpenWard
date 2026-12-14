@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 )
 
 // Filter IDs are fixed labels.
@@ -34,14 +35,21 @@ func (c Config) Score(window Window) (Output, error) {
 		return Output{}, err
 	}
 
-	counts := make(map[string]int, len(window.Signals))
-	values := make(map[string]Signal, len(window.Signals))
+	// Every observation is kept with its own Value, BaselineMedian,
+	// FiresInBaseline and BaselineWindows. Observations of one signal ID are
+	// sorted by signalObservationLess so the output does not depend on input
+	// order; they are summed per observation.
+	observations := make(map[string][]Signal, len(window.Signals))
 	for _, signal := range window.Signals {
-		counts[signal.ID]++
-		values[signal.ID] = signal
+		observations[signal.ID] = append(observations[signal.ID], signal)
+	}
+	for id := range observations {
+		sort.Slice(observations[id], func(i, j int) bool {
+			return signalObservationLess(observations[id][i], observations[id][j])
+		})
 	}
 
-	filtered := make(map[string]bool, len(counts))
+	filtered := make(map[string]bool, len(observations))
 	filters := make([]FilterApplication, 0, 2)
 
 	// Maintenance suppresses every family except isolation_breach, which is
@@ -55,7 +63,7 @@ func (c Config) Score(window Window) (Output, error) {
 			}
 			suppressed := make([]string, 0)
 			for _, id := range c.Families[family] {
-				if counts[id] > 0 && !filtered[id] {
+				if len(observations[id]) > 0 && !filtered[id] {
 					filtered[id] = true
 					suppressed = append(suppressed, id)
 				}
@@ -85,7 +93,7 @@ func (c Config) Score(window Window) (Output, error) {
 			}
 			suppressed := make([]string, 0)
 			for _, id := range c.Families[family] {
-				if counts[id] > 0 && !filtered[id] {
+				if len(observations[id]) > 0 && !filtered[id] {
 					filtered[id] = true
 					suppressed = append(suppressed, id)
 				}
@@ -107,13 +115,12 @@ func (c Config) Score(window Window) (Output, error) {
 		x := 0.0
 		scores := make([]SignalScore, 0, len(c.Families[family]))
 		for _, id := range c.Families[family] {
-			if filtered[id] || counts[id] == 0 {
+			if filtered[id] {
 				continue
 			}
-			signal := values[id]
-			idf := math.Log(1 + float64(signal.BaselineWindows)/(1+float64(signal.FiresInBaseline)))
-			intensity := clamp((signal.Value-signal.BaselineMedian)/c.Scales[id], 0, 1)
-			for i := 0; i < counts[id]; i++ {
+			for _, signal := range observations[id] {
+				idf := math.Log(1 + float64(signal.BaselineWindows)/(1+float64(signal.FiresInBaseline)))
+				intensity := clamp((signal.Value-signal.BaselineMedian)/c.Scales[id], 0, 1)
 				x += idf * intensity
 				scores = append(scores, SignalScore{ID: id, Idf: idf, Intensity: intensity})
 			}
@@ -194,6 +201,22 @@ func (c Config) confidence(window Window, familiesFired int) float64 {
 		samples*c.Confidence.SamplesWeight +
 		families*c.Confidence.FamiliesWeight
 	return clamp(value, 0, 1)
+}
+
+// signalObservationLess is the deterministic tie-break for observations of one
+// signal ID: Value, BaselineMedian, FiresInBaseline and BaselineWindows, all
+// ascending. Two observations equal on all four fields score identically.
+func signalObservationLess(a, b Signal) bool {
+	if a.Value != b.Value {
+		return a.Value < b.Value
+	}
+	if a.BaselineMedian != b.BaselineMedian {
+		return a.BaselineMedian < b.BaselineMedian
+	}
+	if a.FiresInBaseline != b.FiresInBaseline {
+		return a.FiresInBaseline < b.FiresInBaseline
+	}
+	return a.BaselineWindows < b.BaselineWindows
 }
 
 func validateWindow(c Config, window Window) error {
