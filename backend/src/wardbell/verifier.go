@@ -47,6 +47,7 @@ type VerifierPeer struct {
 type VerifierInput struct {
 	Score             float64          `json:"score"`
 	Confidence        float64          `json:"confidence"`
+	Uncalibrated      bool             `json:"uncalibrated"`
 	Band              string           `json:"band"`
 	FloorApplied      bool             `json:"floor_applied"`
 	Minutes           int              `json:"minutes"`
@@ -138,6 +139,7 @@ func BuildVerifierInput(window Window, output Output, peerZones []string) (Verif
 	return VerifierInput{
 		Score:             output.Score,
 		Confidence:        output.Confidence,
+		Uncalibrated:      output.Uncalibrated,
 		Band:              output.Band,
 		FloorApplied:      output.FloorApplied,
 		Minutes:           window.Minutes,
@@ -161,22 +163,46 @@ func (in VerifierInput) JSON() ([]byte, error) {
 // Summary renders a deterministic template summary from the numbers. It uses
 // only fixed words, closed identifiers and numbers, never model output.
 func (in VerifierInput) Summary() string {
-	families := make([]string, 0, len(in.Families))
+	families := make([]FamilyScore, 0, len(in.Families))
 	for _, family := range in.Families {
-		if family.X > 0 {
-			families = append(families, fmt.Sprintf("%s=%.2f", family.ID, family.X))
+		families = append(families, FamilyScore{ID: family.ID, X: family.X})
+	}
+	return formatSummary(in.Band, in.FloorApplied, in.Uncalibrated, in.Score, in.Confidence, in.DurationSeconds, in.Samples, len(in.Peers), families, in.FilterIDs)
+}
+
+// SummaryFromScore renders the same deterministic summary for a scored window,
+// so alert annotations and the verifier input share one template.
+func SummaryFromScore(window Window, output Output) string {
+	peers := 0
+	for _, count := range window.PeersInvolved {
+		if count > peers {
+			peers = count
 		}
 	}
-	familyText := strings.Join(families, ",")
+	filterIDs := make([]string, 0, len(output.Filters))
+	for _, filter := range output.Filters {
+		filterIDs = append(filterIDs, filter.ID)
+	}
+	return formatSummary(output.Band, output.FloorApplied, output.Uncalibrated, output.Score, output.Confidence, window.DurationSeconds, window.Samples, peers, output.Families, filterIDs)
+}
+
+func formatSummary(band string, floor, uncalibrated bool, score, confidence float64, durationSeconds, samples, peers int, families []FamilyScore, filterIDs []string) string {
+	parts := make([]string, 0, len(families))
+	for _, family := range families {
+		if family.X > 0 {
+			parts = append(parts, fmt.Sprintf("%s=%.2f", family.ID, family.X))
+		}
+	}
+	familyText := strings.Join(parts, ",")
 	if familyText == "" {
 		familyText = "none"
 	}
-	filterText := strings.Join(in.FilterIDs, ",")
+	filterText := strings.Join(filterIDs, ",")
 	if filterText == "" {
 		filterText = "none"
 	}
-	return fmt.Sprintf("band=%s floor=%t score=%.2f confidence=%.2f duration_seconds=%d samples=%d peers=%d families=%s filters=%s",
-		in.Band, in.FloorApplied, in.Score, in.Confidence, in.DurationSeconds, in.Samples, len(in.Peers), familyText, filterText)
+	return fmt.Sprintf("band=%s floor=%t uncalibrated=%t score=%.2f confidence=%.2f duration_seconds=%d samples=%d peers=%d families=%s filters=%s",
+		band, floor, uncalibrated, score, confidence, durationSeconds, samples, peers, familyText, filterText)
 }
 
 // VerifierDecision is the closed set of verifier decisions.

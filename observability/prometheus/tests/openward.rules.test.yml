@@ -736,3 +736,58 @@ tests:
       - eval_time: 5m
         alertname: OpenWardHostRebooted
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_peer_last_handshake_age_seconds{peer="srv",ip="10.200.200.16",zone="hidden_server"}'
+        values: '1000x5'
+      - series: 'openward_peer_always_on{peer="srv",zone="hidden_server"}'
+        values: '1x5'
+    promql_expr_test:
+      - expr: wardbell:always_on_silent
+        eval_time: 2m
+        exp_samples:
+          - labels: 'wardbell:always_on_silent{peer="srv",ip="10.200.200.16",zone="hidden_server"}'
+            value: 1000
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_peer_last_handshake_age_seconds{peer="srv",ip="10.200.200.16",zone="hidden_server"}'
+        values: '1000x5'
+      - series: 'openward_peer_always_on{peer="srv",zone="hidden_server"}'
+        values: '0x5'
+    promql_expr_test:
+      - expr: wardbell:always_on_silent
+        eval_time: 2m
+        exp_samples: []
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_peer_last_handshake_age_seconds{peer="srv",ip="10.200.200.16",zone="hidden_server"}'
+        values: '100x5'
+      - series: 'openward_peer_always_on{peer="srv",zone="hidden_server"}'
+        values: '1x5'
+    promql_expr_test:
+      - expr: wardbell:always_on_silent
+        eval_time: 2m
+        exp_samples: []
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_peer_age_seconds{peer="new",zone="admin"}'
+        values: '600x5'
+    promql_expr_test:
+      - expr: wardbell:young_peer
+        eval_time: 2m
+        exp_samples:
+          - labels: 'wardbell:young_peer{peer="new",zone="admin"}'
+            value: 600
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_peer_age_seconds{peer="old",zone="admin"}'
+        values: '7200x5'
+    promql_expr_test:
+      - expr: wardbell:young_peer
+        eval_time: 2m
+        exp_samples: []

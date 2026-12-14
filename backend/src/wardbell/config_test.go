@@ -1,6 +1,7 @@
 package wardbell
 
 import (
+	"math"
 	"strings"
 	"testing"
 )
@@ -51,16 +52,26 @@ func TestConfigValidationFailures(t *testing.T) {
 		{name: "negative weight", mutate: func(c *Config) { c.Weights["lateral"] = -20 }},
 		{name: "zero weight", mutate: func(c *Config) { c.Weights["host_stress"] = 0 }},
 		{name: "duplicate signal", mutate: func(c *Config) { c.Families["lateral"] = append(c.Families["lateral"], "mirror_drop_server_to_admin") }},
+		{name: "duplicate signal in same family", mutate: func(c *Config) { c.Families["lateral"] = append(c.Families["lateral"], "lateral_drop_guest_to_all") }},
 		{name: "missing scale", mutate: func(c *Config) { delete(c.Scales, "rx_spike") }},
 		{name: "unknown scale", mutate: func(c *Config) { c.Scales["bogus"] = 1 }},
 		{name: "non-positive scale", mutate: func(c *Config) { c.Scales["rx_spike"] = 0 }},
+		{name: "zero idf floor", mutate: func(c *Config) { c.IDFFloorUncalibrated = 0 }},
+		{name: "NaN idf floor", mutate: func(c *Config) { c.IDFFloorUncalibrated = math.NaN() }},
+		{name: "infinite idf floor", mutate: func(c *Config) { c.IDFFloorUncalibrated = math.Inf(1) }},
 		{name: "family order mismatch", mutate: func(c *Config) { c.FamilyOrder = c.FamilyOrder[:5] }},
 		{name: "zero saturation", mutate: func(c *Config) { c.SaturationK = 0 }},
 		{name: "bad band order", mutate: func(c *Config) { c.Bands.GreyBelow = c.Bands.IgnoreBelow }},
+		{name: "infinite ignore band", mutate: func(c *Config) { c.Bands.IgnoreBelow = math.Inf(1) }},
+		{name: "infinite grey band", mutate: func(c *Config) { c.Bands.GreyBelow = math.Inf(1) }},
+		{name: "infinite floor threshold", mutate: func(c *Config) { c.Floors[0].XAbove = math.Inf(1) }},
 		{name: "unknown floor family", mutate: func(c *Config) { c.Floors[0].Family = "bogus" }},
 		{name: "unknown floor band", mutate: func(c *Config) { c.Floors[0].Band = "page" }},
 		{name: "duplicate floor", mutate: func(c *Config) { c.Floors = append(c.Floors, c.Floors[0]) }},
 		{name: "missing isolation floor", mutate: func(c *Config) { c.Floors = c.Floors[1:] }},
+		{name: "floor signal not in family", mutate: func(c *Config) { c.Floors[1].Signals = append(c.Floors[1].Signals, "load_high") }},
+		{name: "duplicate floor signal", mutate: func(c *Config) { c.Floors[1].Signals = append(c.Floors[1].Signals, "service_down") }},
+		{name: "isolation floor restricted", mutate: func(c *Config) { c.Floors[0].Signals = []string{"mirror_drop_server_to_admin"} }},
 		{name: "confidence weights do not sum to 1", mutate: func(c *Config) { c.Confidence.DurationWeight = 0.9 }},
 		{name: "zero confidence full", mutate: func(c *Config) { c.Confidence.PeersFull = 0 }},
 	}
@@ -75,5 +86,19 @@ func TestConfigValidationFailures(t *testing.T) {
 				t.Fatal("Validate() error = nil, want error")
 			}
 		})
+	}
+}
+
+func TestLoadConfigRejectsDuplicateJSONKeys(t *testing.T) {
+	raw := string(defaultConfigJSON)
+	marker := `"scales": {`
+	index := strings.Index(raw, marker)
+	if index < 0 {
+		t.Fatal("embedded config has no scales section")
+	}
+	modified := raw[:index+len(marker)] + "\n    \"mirror_drop_server_to_admin\": 999," + raw[index+len(marker):]
+	_, err := LoadConfig([]byte(modified))
+	if err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("LoadConfig duplicate scales key error = %v, want duplicate error", err)
 	}
 }

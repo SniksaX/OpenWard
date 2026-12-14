@@ -34,7 +34,6 @@
         "samples": 13,
         "context": {
           "maintenance_window": false,
-          "sleeping_laptops": 0,
           "hour_local": 14,
           "weekday": 2
         }
@@ -115,7 +114,6 @@
         "samples": 9,
         "context": {
           "maintenance_window": false,
-          "sleeping_laptops": 0,
           "hour_local": 4,
           "weekday": 1
         }
@@ -198,7 +196,6 @@
         "samples": 16,
         "context": {
           "maintenance_window": false,
-          "sleeping_laptops": 0,
           "hour_local": 15,
           "weekday": 5
         }
@@ -272,7 +269,7 @@
             "baseline_windows": 99
           },
           {
-            "id": "always_on_peer_silent",
+            "id": "always_on_silent",
             "value": 0.9063016389453206,
             "baseline_median": 0,
             "fires_in_baseline": 0,
@@ -286,7 +283,6 @@
         "samples": 16,
         "context": {
           "maintenance_window": false,
-          "sleeping_laptops": 0,
           "hour_local": 4,
           "weekday": 3
         }
@@ -322,7 +318,7 @@
           "score": 8.743106274970799,
           "signals": [
             {
-              "id": "always_on_peer_silent",
+              "id": "always_on_silent",
               "idf": 4.605170185988092,
               "intensity": 0.9063016389453206
             },
@@ -374,7 +370,6 @@
         "samples": 12,
         "context": {
           "maintenance_window": false,
-          "sleeping_laptops": 0,
           "hour_local": 4,
           "weekday": 0
         }
@@ -448,7 +443,7 @@
             "baseline_windows": 99
           },
           {
-            "id": "always_on_peer_silent",
+            "id": "always_on_silent",
             "value": 1.0575756848343734,
             "baseline_median": 0,
             "fires_in_baseline": 0,
@@ -463,7 +458,10 @@
         "samples": 12,
         "context": {
           "maintenance_window": false,
-          "sleeping_laptops": 1,
+          "sleeping_laptop_peers_involved": {
+            "availability": 1,
+            "identity": 1
+          },
           "hour_local": 18,
           "weekday": 5
         }
@@ -515,7 +513,7 @@
           ],
           "signals": [
             "endpoint_changes",
-            "always_on_peer_silent"
+            "always_on_silent"
           ]
         }
       ]
@@ -552,7 +550,6 @@
         "samples": 1,
         "context": {
           "maintenance_window": false,
-          "sleeping_laptops": 0,
           "hour_local": 5,
           "weekday": 1
         }
@@ -657,7 +654,6 @@
         "samples": 8,
         "context": {
           "maintenance_window": true,
-          "sleeping_laptops": 0,
           "hour_local": 9,
           "weekday": 5
         }

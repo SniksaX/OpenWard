@@ -67,7 +67,7 @@ func TestBuildVerifierInput(t *testing.T) {
 	}
 
 	summary := input.Summary()
-	if !strings.Contains(summary, "band="+output.Band) || !strings.Contains(summary, "families=") {
+	if !strings.Contains(summary, "band="+output.Band) || !strings.Contains(summary, "families=") || !strings.Contains(summary, "uncalibrated=false") {
 		t.Fatalf("summary = %q", summary)
 	}
 	if summary != input.Summary() {

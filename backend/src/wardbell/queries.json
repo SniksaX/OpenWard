@@ -1,0 +1,148 @@
+{
+  "placeholders": true,
+  "history_job": "openward",
+  "history": "min(count_over_time(up{job={{job}}}[7d]) / count_over_time(up{job={{job}}}[{{window}}]))",
+  "signals": {
+    "mirror_drop_server_to_admin": {
+      "value": "increase(openward_firewall_drops_total{signal=\"mirror\",rule=\"server_to_admin\"}[{{window}}])",
+      "baseline_median": "quantile_over_time(0.5, (increase(openward_firewall_drops_total{signal=\"mirror\",rule=\"server_to_admin\"}[{{window}}]))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((increase(openward_firewall_drops_total{signal=\"mirror\",rule=\"server_to_admin\"}[{{window}}])) > 0)[7d:{{window}}])"
+    },
+    "mirror_drop_server_to_humans": {
+      "value": "increase(openward_firewall_drops_total{signal=\"mirror\",rule=\"server_to_humans\"}[{{window}}])",
+      "baseline_median": "quantile_over_time(0.5, (increase(openward_firewall_drops_total{signal=\"mirror\",rule=\"server_to_humans\"}[{{window}}]))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((increase(openward_firewall_drops_total{signal=\"mirror\",rule=\"server_to_humans\"}[{{window}}])) > 0)[7d:{{window}}])"
+    },
+    "lateral_drop_guest_to_all": {
+      "value": "increase(openward_firewall_drops_total{signal=\"lateral\",rule=\"guest_to_all\"}[{{window}}])",
+      "baseline_median": "quantile_over_time(0.5, (increase(openward_firewall_drops_total{signal=\"lateral\",rule=\"guest_to_all\"}[{{window}}]))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((increase(openward_firewall_drops_total{signal=\"lateral\",rule=\"guest_to_all\"}[{{window}}])) > 0)[7d:{{window}}])"
+    },
+    "lateral_drop_gamer_to_internal": {
+      "value": "increase(openward_firewall_drops_total{signal=\"lateral\",rule=\"gamer_to_internal\"}[{{window}}])",
+      "baseline_median": "quantile_over_time(0.5, (increase(openward_firewall_drops_total{signal=\"lateral\",rule=\"gamer_to_internal\"}[{{window}}]))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((increase(openward_firewall_drops_total{signal=\"lateral\",rule=\"gamer_to_internal\"}[{{window}}])) > 0)[7d:{{window}}])"
+    },
+    "lateral_drop_gamer_to_guest": {
+      "value": "increase(openward_firewall_drops_total{signal=\"lateral\",rule=\"gamer_to_guest\"}[{{window}}])",
+      "baseline_median": "quantile_over_time(0.5, (increase(openward_firewall_drops_total{signal=\"lateral\",rule=\"gamer_to_guest\"}[{{window}}]))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((increase(openward_firewall_drops_total{signal=\"lateral\",rule=\"gamer_to_guest\"}[{{window}}])) > 0)[7d:{{window}}])"
+    },
+    "lateral_drop_employee_to_servers": {
+      "value": "increase(openward_firewall_drops_total{signal=\"lateral\",rule=\"employee_to_servers\"}[{{window}}])",
+      "baseline_median": "quantile_over_time(0.5, (increase(openward_firewall_drops_total{signal=\"lateral\",rule=\"employee_to_servers\"}[{{window}}]))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((increase(openward_firewall_drops_total{signal=\"lateral\",rule=\"employee_to_servers\"}[{{window}}])) > 0)[7d:{{window}}])"
+    },
+    "lateral_drop_employee_to_humans": {
+      "value": "increase(openward_firewall_drops_total{signal=\"lateral\",rule=\"employee_to_humans\"}[{{window}}])",
+      "baseline_median": "quantile_over_time(0.5, (increase(openward_firewall_drops_total{signal=\"lateral\",rule=\"employee_to_humans\"}[{{window}}]))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((increase(openward_firewall_drops_total{signal=\"lateral\",rule=\"employee_to_humans\"}[{{window}}])) > 0)[7d:{{window}}])"
+    },
+    "endpoint_changes": {
+      "value": "sum(increase(openward_peer_endpoint_changes_total[{{window}}]))",
+      "baseline_median": "quantile_over_time(0.5, (sum(increase(openward_peer_endpoint_changes_total[{{window}}])))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((sum(increase(openward_peer_endpoint_changes_total[{{window}}]))) > 0)[7d:{{window}}])"
+    },
+    "new_endpoint": {
+      "value": "max(increase(openward_peer_endpoint_changes_total[{{window}}]))",
+      "baseline_median": "quantile_over_time(0.5, (max(increase(openward_peer_endpoint_changes_total[{{window}}])))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((max(increase(openward_peer_endpoint_changes_total[{{window}}]))) > 0)[7d:{{window}}])"
+    },
+    "young_peer": {
+      "value": "count(openward_peer_age_seconds < 3600)",
+      "baseline_median": "quantile_over_time(0.5, (count(openward_peer_age_seconds < 3600))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((count(openward_peer_age_seconds < 3600)) > 0)[7d:{{window}}])"
+    },
+    "rx_spike": {
+      "value": "sum(rate(openward_peer_receive_bytes_total[{{window}}]))",
+      "baseline_median": "quantile_over_time(0.5, (sum(rate(openward_peer_receive_bytes_total[{{window}}])))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((sum(rate(openward_peer_receive_bytes_total[{{window}}]))) > 1048576)[7d:{{window}}])"
+    },
+    "tx_spike": {
+      "value": "sum(rate(openward_peer_transmit_bytes_total[{{window}}]))",
+      "baseline_median": "quantile_over_time(0.5, (sum(rate(openward_peer_transmit_bytes_total[{{window}}])))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((sum(rate(openward_peer_transmit_bytes_total[{{window}}]))) > 1048576)[7d:{{window}}])"
+    },
+    "wireguard_scrape_failure": {
+      "value": "1 - min(openward_wireguard_scrape_success)",
+      "baseline_median": "quantile_over_time(0.5, (1 - min(openward_wireguard_scrape_success))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((1 - min(openward_wireguard_scrape_success)) > 0.5)[7d:{{window}}])"
+    },
+    "firewall_scrape_failure": {
+      "value": "1 - min(openward_firewall_scrape_success)",
+      "baseline_median": "quantile_over_time(0.5, (1 - min(openward_firewall_scrape_success))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((1 - min(openward_firewall_scrape_success)) > 0.5)[7d:{{window}}])"
+    },
+    "always_on_silent": {
+      "value": "count(openward_peer_last_handshake_age_seconds > 900 and on(peer, zone) openward_peer_always_on == 1)",
+      "baseline_median": "quantile_over_time(0.5, (count(openward_peer_last_handshake_age_seconds > 900 and on(peer, zone) openward_peer_always_on == 1))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((count(openward_peer_last_handshake_age_seconds > 900 and on(peer, zone) openward_peer_always_on == 1)) > 0)[7d:{{window}}])"
+    },
+    "service_down": {
+      "value": "count(openward_service_up == 0)",
+      "baseline_median": "quantile_over_time(0.5, (count(openward_service_up == 0))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((count(openward_service_up == 0)) > 0)[7d:{{window}}])"
+    },
+    "config_sync_failure": {
+      "value": "(1 - min(openward_wg_config_sync_success)) and on() (max(openward_wg_config_last_sync_timestamp_seconds) > 0)",
+      "baseline_median": "quantile_over_time(0.5, ((1 - min(openward_wg_config_sync_success)) and on() (max(openward_wg_config_last_sync_timestamp_seconds) > 0))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time((((1 - min(openward_wg_config_sync_success)) and on() (max(openward_wg_config_last_sync_timestamp_seconds) > 0)) > 0.5)[7d:{{window}}])"
+    },
+    "peer_db_kernel_mismatch": {
+      "value": "abs(sum(openward_wg_peers_db_active) - sum(openward_wg_peers_kernel))",
+      "baseline_median": "quantile_over_time(0.5, (abs(sum(openward_wg_peers_db_active) - sum(openward_wg_peers_kernel)))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((abs(sum(openward_wg_peers_db_active) - sum(openward_wg_peers_kernel))) > 0)[7d:{{window}}])"
+    },
+    "memory_available_low": {
+      "value": "1 - (sum(openward_host_memory_available_bytes) / sum(openward_host_memory_total_bytes))",
+      "baseline_median": "quantile_over_time(0.5, (1 - (sum(openward_host_memory_available_bytes) / sum(openward_host_memory_total_bytes)))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((1 - (sum(openward_host_memory_available_bytes) / sum(openward_host_memory_total_bytes))) > 0.9)[7d:{{window}}])"
+    },
+    "load_high": {
+      "value": "max(openward_host_load5)",
+      "baseline_median": "quantile_over_time(0.5, (max(openward_host_load5))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((max(openward_host_load5)) > 4)[7d:{{window}}])"
+    },
+    "disk_used_high": {
+      "value": "max(openward_host_disk_used_ratio)",
+      "baseline_median": "quantile_over_time(0.5, (max(openward_host_disk_used_ratio))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((max(openward_host_disk_used_ratio)) > 0.85)[7d:{{window}}])"
+    },
+    "conntrack_high": {
+      "value": "sum(openward_host_conntrack_entries) / sum(openward_host_conntrack_max)",
+      "baseline_median": "quantile_over_time(0.5, (sum(openward_host_conntrack_entries) / sum(openward_host_conntrack_max))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((sum(openward_host_conntrack_entries) / sum(openward_host_conntrack_max)) > 0.8)[7d:{{window}}])"
+    },
+    "fds_high": {
+      "value": "sum(openward_host_fds_allocated) / sum(openward_host_fds_max)",
+      "baseline_median": "quantile_over_time(0.5, (sum(openward_host_fds_allocated) / sum(openward_host_fds_max))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((sum(openward_host_fds_allocated) / sum(openward_host_fds_max)) > 0.8)[7d:{{window}}])"
+    }
+  },
+  "families": {
+    "isolation_breach": {
+      "peers_involved": "count(openward_peer_always_on{zone=~\"hidden_server|shared_server\"})",
+      "samples": "max(count_over_time(openward_peers_active[{{window}}]))"
+    },
+    "lateral": {
+      "peers_involved": "count(openward_peer_always_on{zone=~\"guest|gamer|employee\"})",
+      "samples": "max(count_over_time(openward_peers_active[{{window}}]))"
+    },
+    "identity": {
+      "peers_involved": "count(openward_peer_always_on)",
+      "samples": "max(count_over_time(openward_peers_active[{{window}}]))"
+    },
+    "data_movement": {
+      "peers_involved": "count(openward_peer_always_on)",
+      "samples": "max(count_over_time(openward_peers_active[{{window}}]))"
+    },
+    "availability": {
+      "peers_involved": "count(openward_peer_always_on)",
+      "samples": "max(count_over_time(openward_peers_active[{{window}}]))"
+    },
+    "host_stress": {
+      "peers_involved": "count(openward_peers_active)",
+      "samples": "max(count_over_time(openward_peers_active[{{window}}]))"
+    }
+  }
+}

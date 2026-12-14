@@ -1,6 +1,13 @@
 {
   "placeholders": true,
-  "family_order": ["isolation_breach", "lateral", "identity", "data_movement", "availability", "host_stress"],
+  "family_order": [
+    "isolation_breach",
+    "lateral",
+    "identity",
+    "data_movement",
+    "availability",
+    "host_stress"
+  ],
   "weights": {
     "isolation_breach": 35,
     "lateral": 20,
@@ -10,12 +17,41 @@
     "host_stress": 5
   },
   "families": {
-    "isolation_breach": ["mirror_drop_server_to_admin", "mirror_drop_server_to_humans"],
-    "lateral": ["lateral_drop_guest_to_all", "lateral_drop_gamer_to_internal", "lateral_drop_gamer_to_guest", "lateral_drop_employee_to_servers", "lateral_drop_employee_to_humans"],
-    "identity": ["endpoint_changes", "new_endpoint", "young_peer"],
-    "data_movement": ["rx_spike", "tx_spike"],
-    "availability": ["wireguard_scrape_failure", "firewall_scrape_failure", "always_on_peer_silent", "service_down", "config_sync_failure", "peer_db_kernel_mismatch"],
-    "host_stress": ["memory_available_low", "load_high", "disk_used_high", "conntrack_high", "fds_high"]
+    "isolation_breach": [
+      "mirror_drop_server_to_admin",
+      "mirror_drop_server_to_humans"
+    ],
+    "lateral": [
+      "lateral_drop_guest_to_all",
+      "lateral_drop_gamer_to_internal",
+      "lateral_drop_gamer_to_guest",
+      "lateral_drop_employee_to_servers",
+      "lateral_drop_employee_to_humans"
+    ],
+    "identity": [
+      "endpoint_changes",
+      "new_endpoint",
+      "young_peer"
+    ],
+    "data_movement": [
+      "rx_spike",
+      "tx_spike"
+    ],
+    "availability": [
+      "wireguard_scrape_failure",
+      "firewall_scrape_failure",
+      "always_on_silent",
+      "service_down",
+      "config_sync_failure",
+      "peer_db_kernel_mismatch"
+    ],
+    "host_stress": [
+      "memory_available_low",
+      "load_high",
+      "disk_used_high",
+      "conntrack_high",
+      "fds_high"
+    ]
   },
   "scales": {
     "mirror_drop_server_to_admin": 5,
@@ -32,7 +68,7 @@
     "tx_spike": 1048576,
     "wireguard_scrape_failure": 1,
     "firewall_scrape_failure": 1,
-    "always_on_peer_silent": 1,
+    "always_on_silent": 1,
     "service_down": 1,
     "config_sync_failure": 1,
     "peer_db_kernel_mismatch": 1,
@@ -43,13 +79,28 @@
     "fds_high": 0.2
   },
   "saturation_k": 1.2,
+  "idf_floor_uncalibrated": 1.0,
   "bands": {
     "ignore_below": 15,
     "grey_below": 40
   },
   "floors": [
-    {"family": "isolation_breach", "x_above": 0, "band": "send_direct"},
-    {"family": "availability", "x_above": 0, "band": "send_direct"}
+    {
+      "family": "isolation_breach",
+      "x_above": 0,
+      "band": "send_direct",
+      "floor_signals": []
+    },
+    {
+      "family": "availability",
+      "x_above": 0,
+      "band": "send_direct",
+      "floor_signals": [
+        "service_down",
+        "always_on_silent",
+        "config_sync_failure"
+      ]
+    }
   ],
   "confidence": {
     "duration_full_seconds": 300,

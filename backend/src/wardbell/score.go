@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 )
 
 // Filter IDs are fixed labels.
@@ -34,12 +35,30 @@ func (c Config) Score(window Window) (Output, error) {
 		return Output{}, err
 	}
 
-	present := make(map[string]Signal, len(window.Signals))
+	// Every observation is kept with its own Value, BaselineMedian,
+	// FiresInBaseline and BaselineWindows. Observations of one signal ID are
+	// sorted by signalObservationLess so the output does not depend on input
+	// order; they are summed per observation.
+	observations := make(map[string][]Signal, len(window.Signals))
 	for _, signal := range window.Signals {
-		present[signal.ID] = signal
+		observations[signal.ID] = append(observations[signal.ID], signal)
+	}
+	for id := range observations {
+		sort.Slice(observations[id], func(i, j int) bool {
+			return signalObservationLess(observations[id][i], observations[id][j])
+		})
 	}
 
-	filtered := make(map[string]bool, len(present))
+	uncalibrated := false
+	for _, signal := range window.Signals {
+		if signal.BaselineWindows == 0 {
+			uncalibrated = true
+			break
+		}
+	}
+	floorSignals := c.floorSignalSet()
+
+	filtered := make(map[string]bool, len(observations))
 	filters := make([]FilterApplication, 0, 2)
 
 	// Maintenance suppresses every family except isolation_breach, which is
@@ -53,7 +72,7 @@ func (c Config) Score(window Window) (Output, error) {
 			}
 			suppressed := make([]string, 0)
 			for _, id := range c.Families[family] {
-				if _, ok := present[id]; ok && !filtered[id] {
+				if len(observations[id]) > 0 && !filtered[id] {
 					filtered[id] = true
 					suppressed = append(suppressed, id)
 				}
@@ -69,19 +88,21 @@ func (c Config) Score(window Window) (Output, error) {
 	}
 
 	// Sleeping laptops excuse identity and availability signals, but only when
-	// every peer involved in that family is counted as a sleeping laptop. The
-	// input carries only per-family counts, so a mixed family is not excused.
-	if window.Context.SleepingLaptops > 0 {
+	// every peer involved in that family is counted as a sleeping laptop. A
+	// sleeping laptop elsewhere does not excuse this family; a mixed family is
+	// not excused.
+	if len(window.Context.SleepingLaptopPeersInvolved) > 0 {
 		families := make([]string, 0, 2)
 		signals := make([]string, 0)
 		for _, family := range []string{"identity", "availability"} {
 			peers := window.PeersInvolved[family]
-			if peers <= 0 || window.Context.SleepingLaptops < peers {
+			sleeping := window.Context.SleepingLaptopPeersInvolved[family]
+			if peers <= 0 || sleeping < peers {
 				continue
 			}
 			suppressed := make([]string, 0)
 			for _, id := range c.Families[family] {
-				if _, ok := present[id]; ok && !filtered[id] {
+				if len(observations[id]) > 0 && !filtered[id] {
 					filtered[id] = true
 					suppressed = append(suppressed, id)
 				}
@@ -106,14 +127,15 @@ func (c Config) Score(window Window) (Output, error) {
 			if filtered[id] {
 				continue
 			}
-			signal, ok := present[id]
-			if !ok {
-				continue
+			for _, signal := range observations[id] {
+				idf := math.Log(1 + float64(signal.BaselineWindows)/(1+float64(signal.FiresInBaseline)))
+				if signal.BaselineWindows == 0 && floorSignals[id] {
+					idf = c.IDFFloorUncalibrated
+				}
+				intensity := clamp((signal.Value-signal.BaselineMedian)/c.Scales[id], 0, 1)
+				x += idf * intensity
+				scores = append(scores, SignalScore{ID: id, Idf: idf, Intensity: intensity})
 			}
-			idf := math.Log(1 + float64(signal.BaselineWindows)/(1+float64(signal.FiresInBaseline)))
-			intensity := clamp((signal.Value-signal.BaselineMedian)/c.Scales[id], 0, 1)
-			x += idf * intensity
-			scores = append(scores, SignalScore{ID: id, Idf: idf, Intensity: intensity})
 		}
 		saturation := 0.0
 		if x > 0 {
@@ -127,37 +149,75 @@ func (c Config) Score(window Window) (Output, error) {
 
 	band := BandIgnore
 	floorApplied := false
+FloorLoop:
 	for _, floor := range c.Floors {
 		for _, family := range families {
-			if family.ID == floor.Family && family.X > floor.XAbove {
+			if family.ID != floor.Family {
+				continue
+			}
+			floorX := family.X
+			if len(floor.Signals) > 0 {
+				floorX = 0
+				for _, scored := range family.Signals {
+					for _, id := range floor.Signals {
+						if scored.ID == id {
+							floorX += scored.Idf * scored.Intensity
+							break
+						}
+					}
+				}
+			}
+			if floorX > floor.XAbove {
 				band = floor.Band
 				floorApplied = true
-				break
+				break FloorLoop
 			}
-		}
-		if floorApplied {
-			break
 		}
 	}
 	if !floorApplied {
-		switch {
-		case total < c.Bands.IgnoreBelow:
-			band = BandIgnore
-		case total < c.Bands.GreyBelow:
-			band = BandGrey
-		default:
-			band = BandSendDirect
-		}
+		band = bandForScore(total, c.Bands)
 	}
 
 	return Output{
 		Score:        total,
 		Confidence:   c.confidence(window, familiesFired),
+		Uncalibrated: uncalibrated,
 		Band:         band,
 		FloorApplied: floorApplied,
 		Families:     families,
 		Filters:      filters,
 	}, nil
+}
+
+// floorSignalSet returns every signal that can trigger a floor: any signal of a
+// floor with no floor_signals (isolation_breach) and the listed floor_signals.
+func (c Config) floorSignalSet() map[string]bool {
+	set := make(map[string]bool)
+	for _, floor := range c.Floors {
+		if len(floor.Signals) == 0 {
+			for _, id := range c.Families[floor.Family] {
+				set[id] = true
+			}
+			continue
+		}
+		for _, id := range floor.Signals {
+			set[id] = true
+		}
+	}
+	return set
+}
+
+// bandForScore applies the closed band boundaries: a score exactly equal to
+// ignore_below is grey and a score exactly equal to grey_below is send_direct.
+func bandForScore(score float64, bands Bands) string {
+	switch {
+	case score < bands.IgnoreBelow:
+		return BandIgnore
+	case score < bands.GreyBelow:
+		return BandGrey
+	default:
+		return BandSendDirect
+	}
 }
 
 // confidence is a placeholder weighted mean of four saturating terms. A single
@@ -180,6 +240,22 @@ func (c Config) confidence(window Window, familiesFired int) float64 {
 	return clamp(value, 0, 1)
 }
 
+// signalObservationLess is the deterministic tie-break for observations of one
+// signal ID: Value, BaselineMedian, FiresInBaseline and BaselineWindows, all
+// ascending. Two observations equal on all four fields score identically.
+func signalObservationLess(a, b Signal) bool {
+	if a.Value != b.Value {
+		return a.Value < b.Value
+	}
+	if a.BaselineMedian != b.BaselineMedian {
+		return a.BaselineMedian < b.BaselineMedian
+	}
+	if a.FiresInBaseline != b.FiresInBaseline {
+		return a.FiresInBaseline < b.FiresInBaseline
+	}
+	return a.BaselineWindows < b.BaselineWindows
+}
+
 func validateWindow(c Config, window Window) error {
 	if window.Minutes < 0 {
 		return errors.New("wardbell: window minutes must be non-negative")
@@ -190,8 +266,19 @@ func validateWindow(c Config, window Window) error {
 	if window.Samples < 0 {
 		return errors.New("wardbell: window samples must be non-negative")
 	}
-	if window.Context.SleepingLaptops < 0 {
-		return errors.New("wardbell: context sleeping_laptops must be non-negative")
+	for family, count := range window.Context.SleepingLaptopPeersInvolved {
+		if _, ok := c.Families[family]; !ok {
+			return fmt.Errorf("wardbell: unknown family %q in sleeping_laptop_peers_involved", family)
+		}
+		if family != "identity" && family != "availability" {
+			return fmt.Errorf("wardbell: family %q cannot be excused by sleeping_laptop_peers_involved", family)
+		}
+		if count < 0 {
+			return fmt.Errorf("wardbell: sleeping_laptop_peers_involved[%q] must be non-negative", family)
+		}
+		if count > window.PeersInvolved[family] {
+			return fmt.Errorf("wardbell: sleeping_laptop_peers_involved[%q] exceeds peers_involved[%q]", family, family)
+		}
 	}
 	if window.Context.HourLocal < 0 || window.Context.HourLocal > 23 {
 		return errors.New("wardbell: context hour_local must be between 0 and 23")
@@ -207,15 +294,10 @@ func validateWindow(c Config, window Window) error {
 			return fmt.Errorf("wardbell: peers_involved[%q] must be non-negative", family)
 		}
 	}
-	seen := make(map[string]bool, len(window.Signals))
 	for _, signal := range window.Signals {
 		if _, ok := c.Scales[signal.ID]; !ok {
 			return fmt.Errorf("wardbell: unknown signal %q", signal.ID)
 		}
-		if seen[signal.ID] {
-			return fmt.Errorf("wardbell: duplicate signal %q", signal.ID)
-		}
-		seen[signal.ID] = true
 		if !finiteNonNegative(signal.Value) {
 			return fmt.Errorf("wardbell: signal %q value must be finite and non-negative", signal.ID)
 		}

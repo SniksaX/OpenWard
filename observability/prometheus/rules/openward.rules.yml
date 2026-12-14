@@ -229,3 +229,13 @@ groups:
         annotations:
           summary: "Host boot time changed"
           description: "The host boot time changed within the placeholder 15 minute window, which indicates a host reboot or a clock change. Placeholder window, calibrate from recorded traces in v0.8.0."
+
+  - name: wardbell
+    rules:
+      - record: wardbell:always_on_silent
+        # placeholder, calibrate from recorded traces in v0.8.0
+        expr: openward_peer_last_handshake_age_seconds > 900 and on(peer, zone) openward_peer_always_on == 1
+
+      - record: wardbell:young_peer
+        # placeholder, calibrate from recorded traces in v0.8.0
+        expr: openward_peer_age_seconds < 3600

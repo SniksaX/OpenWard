@@ -337,3 +337,34 @@ func TestPeerEndpointInfo(t *testing.T) {
 		t.Fatal("endpoint_info must not be served when live stats fail")
 	}
 }
+
+func TestPeerAge(t *testing.T) {
+	now := time.Unix(1700000100, 0)
+	peers := []types.Peer{
+		{Name: "alpha", IPAddress: "10.200.200.2", PublicKey: "pk-alpha", NetworkRole: types.RoleAdmin, DeviceType: types.Desktop, CreatedAt: time.Unix(1700000000, 0)},
+		{Name: "beta", IPAddress: "10.200.200.100", PublicKey: "pk-beta", NetworkRole: types.RoleEmployee, DeviceType: types.Mobile},
+	}
+	m := newTestMetrics(peers, nil, errors.New("wgctrl unavailable"))
+	m.peerMetrics.now = func() time.Time { return now }
+
+	family, ok := gatherFamilies(t, m)["openward_peer_age_seconds"]
+	if !ok {
+		t.Fatal("openward_peer_age_seconds family missing")
+	}
+	if len(family.GetMetric()) != 1 {
+		t.Fatalf("peer age series = %d, want 1 (zero created_at omitted)", len(family.GetMetric()))
+	}
+	metric := family.GetMetric()[0]
+	if got := labelValue(metric, "peer"); got != "alpha" {
+		t.Fatalf("peer age peer = %q, want alpha", got)
+	}
+	if got := labelValue(metric, "zone"); got != "admin" {
+		t.Fatalf("peer age zone = %q, want admin", got)
+	}
+	if got := metric.GetGauge().GetValue(); got != 100 {
+		t.Fatalf("peer age = %v, want 100", got)
+	}
+	if len(metric.GetLabel()) != 2 {
+		t.Fatalf("peer age labels = %v, want peer and zone only", metric.GetLabel())
+	}
+}

@@ -239,6 +239,121 @@ remote HTTP server with a token" example and the `/set mcp` command list in
 `docs/mcp.md`, plus the "MCP servers" section of `README.md`. Konsolai allows
 plain `http` for a private host.
 
+## Wardbell
+
+Wardbell is the alert gate between Prometheus and Alertmanager. It reads only
+the Prometheus HTTP API, posts to Alertmanager, and never writes to WireGuard,
+the firewall or the OpenWard database. It needs no credentials except whatever
+the Alertmanager URL itself may require. No LLM call exists in this phase; the
+only verifier is a noop that errors, so middle-band candidates always fail open
+to notify. Every weight, threshold, window and baseline size is a placeholder.
+
+Build and launch it as an unprivileged service with a read-only filesystem. The
+unit below is an example; no script installs it and the Compose stack is not
+changed.
+
+```ini
+# /etc/systemd/system/wardbell.service
+[Unit]
+Description=Wardbell alert gate
+After=network.target prometheus.service
+Wants=prometheus.service
+
+[Service]
+User=wardbell
+Group=wardbell
+EnvironmentFile=/etc/wardbell/wardbell.env
+ExecStart=/usr/local/bin/wardbell serve
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+ReadOnlyPaths=/etc/wardbell
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+# /etc/wardbell/wardbell.env, mode 0600, owner wardbell:wardbell
+WARDBELL_PROMETHEUS_URL=http://127.0.0.1:9090
+WARDBELL_ALERTMANAGER_URL=http://127.0.0.1:9093
+WARDBELL_INTERVAL=60s
+WARDBELL_WINDOW=15m
+WARDBELL_MODE=shadow
+WARDBELL_MAINTENANCE_UNTIL=
+```
+
+Modes: `off` posts nothing; `shadow` (default) prints one JSON decision line per
+tick and also posts every non-ignore candidate. `active` is rejected at startup
+with a clear error until a real verifier exists, because the noop verifier fails
+open. There is no suppression in this phase; the service package has a single
+`activeModeEnabled` switch to flip when a real verifier is ready.
+`WARDBELL_MAINTENANCE_UNTIL` is an RFC3339 end time (for example
+`2026-12-15T02:00:00+01:00`); it is empty by default. Maintenance applies only
+while the service clock is before that time. An empty, invalid or past value
+means maintenance is off. During maintenance every family except
+`isolation_breach` is filtered, including `availability` and its floor signals
+`service_down`, `always_on_silent` and `config_sync_failure`; only
+`isolation_breach` can alert, and the availability floor does not apply. The
+Wardbell self-failure alert is never suppressed by maintenance. The service
+sends an empty `sleeping_laptop_peers_involved` map because no per-family
+sleeping-laptop data source exists yet, so identity and availability are never
+excused by that filter from the service.
+
+Run `once` first. It evaluates a single window, prints one JSON decision and
+posts nothing. Build the binary with
+`cd backend && go build -o /usr/local/bin/wardbell ./cmd/wardbell`, then:
+
+```bash
+sudo -u wardbell sh -c 'set -a; . /etc/wardbell/wardbell.env; set +a; /usr/local/bin/wardbell once'
+```
+
+Check the printed JSON: `band` is `ignore`, `grey` or `send_direct` (or
+`self_failure` when Prometheus could not be read), `posted` is absent or false,
+and `action` is `ignore`, `notify` or `none`. If Prometheus is down, `once`
+prints a `self_failure` decision and posts nothing. Then start the service and
+enable it, and switch `WARDBELL_MODE` by editing the env file and restarting.
+In shadow mode the alert posted to Alertmanager has labels
+`alertname=Wardbell`, `severity`, `family`, `band`; annotations hold the score,
+confidence, `uncalibrated`, top family scores, per-window peer refs (`p1..pn`)
+and the deterministic template summary (which also states `uncalibrated`). Prometheus or Alertmanager failures fail open:
+Prometheus read failures post a `WardbellSelfFailure` alert with
+`band=fail_open`, and Alertmanager post failures are retried on the next tick.
+A repeated band and top family is not re-posted within 10 minutes, and an active
+alert is resolved after two consecutive ignore ticks. These durations are
+placeholders.
+
+Do not trust any threshold until Prometheus has at least 7 days of baseline
+data: the baseline queries use `quantile_over_time(0.5, ...[7d:window])` and
+`count_over_time(...[7d:window])`, with the subquery step equal to the window.
+`baseline_windows` is computed as 7d / `WARDBELL_WINDOW` (2016 at 5m, 672 at
+15m, 336 at 30m), and the window must divide 7d. It is then capped at the
+available history windows from the job-scoped query `min(count_over_time(
+up{job="openward"}[7d]) / count_over_time(up{job="openward"}[window]))`,
+floored, so a young Prometheus or a newer unrelated scrape target does not
+shrink N. The job value `openward` is a validated placeholder from the embedded
+`queries.json` and is rendered with quoting; it is not read from the environment.
+If the history query fails, returns no data, or yields no usable windows, N is 0
+and the result is marked `uncalibrated`: floor signals (all `isolation_breach`
+signals and the availability floor signals `service_down`, `always_on_silent`
+and `config_sync_failure`) use the placeholder `idf_floor_uncalibrated` (1.0) so
+their `x` stays above 0 and their floor still sends; other families score 0 and
+ignore. The alert annotation and summary carry the `uncalibrated` flag. Before
+7 days of data the baseline medians and fire counts are incomplete and scores
+are not meaningful.
+
 ## Troubleshooting
 
 | Symptom | Cause |

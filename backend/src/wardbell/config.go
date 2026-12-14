@@ -34,9 +34,10 @@ type Bands struct {
 
 // Floor forces a band when one family exceeds XAbove.
 type Floor struct {
-	Family string  `json:"family"`
-	XAbove float64 `json:"x_above"`
-	Band   string  `json:"band"`
+	Family  string   `json:"family"`
+	XAbove  float64  `json:"x_above"`
+	Band    string   `json:"band"`
+	Signals []string `json:"floor_signals"`
 }
 
 // ConfidenceConfig holds placeholder confidence constants.
@@ -59,9 +60,12 @@ type Config struct {
 	Families     map[string][]string `json:"families"`
 	Scales       map[string]float64  `json:"scales"`
 	SaturationK  float64             `json:"saturation_k"`
-	Bands        Bands               `json:"bands"`
-	Floors       []Floor             `json:"floors"`
-	Confidence   ConfidenceConfig    `json:"confidence"`
+	// IDFFloorUncalibrated is the placeholder idf for floor signals when the
+	// baseline history is unavailable.
+	IDFFloorUncalibrated float64          `json:"idf_floor_uncalibrated"`
+	Bands                Bands            `json:"bands"`
+	Floors               []Floor          `json:"floors"`
+	Confidence           ConfidenceConfig `json:"confidence"`
 }
 
 var (
@@ -102,6 +106,9 @@ func cloneConfig(c Config) Config {
 
 // LoadConfig decodes strict JSON and validates the configuration.
 func LoadConfig(data []byte) (Config, error) {
+	if err := rejectDuplicateKeys(data, "scales", "families", "weights"); err != nil {
+		return Config{}, err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	var cfg Config
@@ -191,11 +198,14 @@ func (c Config) Validate() error {
 	if math.IsNaN(c.SaturationK) || math.IsInf(c.SaturationK, 0) || c.SaturationK <= 0 {
 		return errors.New("wardbell: saturation_k must be positive")
 	}
-	if math.IsNaN(c.Bands.IgnoreBelow) || c.Bands.IgnoreBelow < 0 {
-		return errors.New("wardbell: bands.ignore_below must be non-negative")
+	if math.IsNaN(c.IDFFloorUncalibrated) || math.IsInf(c.IDFFloorUncalibrated, 0) || c.IDFFloorUncalibrated <= 0 {
+		return errors.New("wardbell: idf_floor_uncalibrated must be positive")
 	}
-	if math.IsNaN(c.Bands.GreyBelow) || c.Bands.GreyBelow <= c.Bands.IgnoreBelow {
-		return errors.New("wardbell: bands.grey_below must be above bands.ignore_below")
+	if math.IsNaN(c.Bands.IgnoreBelow) || math.IsInf(c.Bands.IgnoreBelow, 0) || c.Bands.IgnoreBelow < 0 {
+		return errors.New("wardbell: bands.ignore_below must be finite and non-negative")
+	}
+	if math.IsNaN(c.Bands.GreyBelow) || math.IsInf(c.Bands.GreyBelow, 0) || c.Bands.GreyBelow <= c.Bands.IgnoreBelow {
+		return errors.New("wardbell: bands.grey_below must be finite and above bands.ignore_below")
 	}
 
 	if len(c.Floors) == 0 {
@@ -211,16 +221,38 @@ func (c Config) Validate() error {
 			return fmt.Errorf("wardbell: duplicate floor for family %q", floor.Family)
 		}
 		floorFamilies[floor.Family] = true
-		if math.IsNaN(floor.XAbove) || floor.XAbove < 0 {
-			return fmt.Errorf("wardbell: floor x_above for %q must be non-negative", floor.Family)
+		if math.IsNaN(floor.XAbove) || math.IsInf(floor.XAbove, 0) || floor.XAbove < 0 {
+			return fmt.Errorf("wardbell: floor x_above for %q must be finite and non-negative", floor.Family)
 		}
 		switch floor.Band {
 		case BandIgnore, BandGrey, BandSendDirect:
 		default:
 			return fmt.Errorf("wardbell: floor band %q is not a known band", floor.Band)
 		}
-		if floor.Family == "isolation_breach" && floor.Band == BandSendDirect {
-			hasIsolationFloor = true
+		seenSignal := make(map[string]bool, len(floor.Signals))
+		for _, signal := range floor.Signals {
+			if seenSignal[signal] {
+				return fmt.Errorf("wardbell: duplicate floor signal %q for %q", signal, floor.Family)
+			}
+			seenSignal[signal] = true
+			found := false
+			for _, familySignal := range c.Families[floor.Family] {
+				if familySignal == signal {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("wardbell: floor signal %q is not in family %q", signal, floor.Family)
+			}
+		}
+		if floor.Family == "isolation_breach" {
+			if len(floor.Signals) != 0 {
+				return errors.New("wardbell: isolation_breach floor must apply to any signal")
+			}
+			if floor.Band == BandSendDirect {
+				hasIsolationFloor = true
+			}
 		}
 	}
 	if !hasIsolationFloor {

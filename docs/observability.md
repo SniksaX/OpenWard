@@ -270,10 +270,16 @@ default `/`); NIC interfaces are `wg0` and `WG_EGRESS_IFACE` (default `ens3`).
 | `openward_host_nic_receive_bytes_total`, `openward_host_nic_transmit_bytes_total`, `openward_host_nic_receive_errors_total`, `openward_host_nic_transmit_errors_total`, `openward_host_nic_receive_dropped_total`, `openward_host_nic_transmit_dropped_total` | NIC counters for `wg0` and the egress interface. |
 | `openward_service_up{unit}` | 1 when an allowlisted unit (`openward`, `wg-quick@wg0`, `nginx`) is active, else 0. |
 | `openward_peer_always_on{peer,zone}` | 1 for server and desktop devices, 0 for mobile and unknown device types. |
+| `openward_peer_age_seconds{peer,zone}` | Seconds since the peer was created; omitted when `created_at` is missing or unparsable. |
+| `openward_api_requests_denied_total{reason}`, `openward_login_failures_total` | API denials by closed reason (`admin_ip`, `unauthorized`, `forbidden`, `metrics_token`) and failed logins; no username or IP label. |
 | `openward_peer_endpoint_info{peer,zone,endpoint}` | Current endpoint, value 1; omitted when the endpoint is empty. |
 | `openward_wg_config_sync_success`, `openward_wg_config_last_sync_timestamp_seconds` | Outcome and Unix time of the last `wg0.conf` sync attempt. |
 | `openward_wg_peers_db_active`, `openward_wg_peers_kernel` | Active peers in the database and in the WireGuard kernel state, so a mismatch is visible. |
 | `openward_host_scrape_success`, `openward_host_disk_scrape_success`, `openward_service_scrape_success`, `openward_wg_config_scrape_success` | Whether each new collector scraped successfully (1) or not (0). |
+
+Prometheus recording rules `wardbell:always_on_silent` and `wardbell:young_peer`
+live in `observability/prometheus/rules/openward.rules.yml` with placeholder
+thresholds and promtool unit tests.
 
 ## Troubleshooting
 

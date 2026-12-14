@@ -160,9 +160,9 @@ else
   check "grafana /api/health database is not ok"
 fi
 
-expected_rules="$(grep -cE '^[[:space:]]*- alert:' observability/prometheus/rules/openward.rules.yml)"
+expected_rules="$(cat observability/prometheus/rules/*.yml | grep -cE '^[[:space:]]*- alert:')"
 if rules_json="$(curl -fsS --max-time 5 http://127.0.0.1:9090/api/v1/rules 2>/dev/null)"; then
-  actual_rules="$(printf '%s' "$rules_json" | python3 -c 'import json, sys; data = json.load(sys.stdin); print(sum(len(group.get("rules", [])) for group in data["data"]["groups"]))' 2>/dev/null || true)"
+  actual_rules="$(printf '%s' "$rules_json" | python3 -c 'import json, sys; data = json.load(sys.stdin); print(sum(1 for g in data["data"]["groups"] for r in g.get("rules", []) if r.get("type") == "alerting"))' 2>/dev/null || true)"
   if [[ "$actual_rules" == "$expected_rules" ]]; then
     pass "prometheus has $expected_rules alert rules"
   else
