@@ -272,7 +272,7 @@
             "baseline_windows": 99
           },
           {
-            "id": "always_on_peer_silent",
+            "id": "always_on_silent",
             "value": 0.9063016389453206,
             "baseline_median": 0,
             "fires_in_baseline": 0,
@@ -322,7 +322,7 @@
           "score": 8.743106274970799,
           "signals": [
             {
-              "id": "always_on_peer_silent",
+              "id": "always_on_silent",
               "idf": 4.605170185988092,
               "intensity": 0.9063016389453206
             },
@@ -448,7 +448,7 @@
             "baseline_windows": 99
           },
           {
-            "id": "always_on_peer_silent",
+            "id": "always_on_silent",
             "value": 1.0575756848343734,
             "baseline_median": 0,
             "fires_in_baseline": 0,
@@ -515,7 +515,7 @@
           ],
           "signals": [
             "endpoint_changes",
-            "always_on_peer_silent"
+            "always_on_silent"
           ]
         }
       ]

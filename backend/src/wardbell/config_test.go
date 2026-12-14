@@ -61,6 +61,9 @@ func TestConfigValidationFailures(t *testing.T) {
 		{name: "unknown floor band", mutate: func(c *Config) { c.Floors[0].Band = "page" }},
 		{name: "duplicate floor", mutate: func(c *Config) { c.Floors = append(c.Floors, c.Floors[0]) }},
 		{name: "missing isolation floor", mutate: func(c *Config) { c.Floors = c.Floors[1:] }},
+		{name: "floor signal not in family", mutate: func(c *Config) { c.Floors[1].Signals = append(c.Floors[1].Signals, "load_high") }},
+		{name: "duplicate floor signal", mutate: func(c *Config) { c.Floors[1].Signals = append(c.Floors[1].Signals, "service_down") }},
+		{name: "isolation floor restricted", mutate: func(c *Config) { c.Floors[0].Signals = []string{"mirror_drop_server_to_admin"} }},
 		{name: "confidence weights do not sum to 1", mutate: func(c *Config) { c.Confidence.DurationWeight = 0.9 }},
 		{name: "zero confidence full", mutate: func(c *Config) { c.Confidence.PeersFull = 0 }},
 	}

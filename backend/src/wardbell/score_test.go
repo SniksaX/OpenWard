@@ -32,7 +32,7 @@ func goldenWindow(signals ...Signal) Window {
 			families["identity"] = 1
 		case "mirror_drop_server_to_admin", "mirror_drop_server_to_humans":
 			families["isolation_breach"] = 1
-		case "service_down", "always_on_peer_silent", "wireguard_scrape_failure", "firewall_scrape_failure", "config_sync_failure", "peer_db_kernel_mismatch":
+		case "service_down", "always_on_silent", "wireguard_scrape_failure", "firewall_scrape_failure", "config_sync_failure", "peer_db_kernel_mismatch":
 			families["availability"] = 1
 		default:
 			families["host_stress"] = 1
@@ -189,7 +189,6 @@ func TestInvalidWindowRejected(t *testing.T) {
 		{name: "negative fires in baseline", mutate: func(w *Window) { w.Signals[0].FiresInBaseline = -1 }},
 		{name: "fires above windows", mutate: func(w *Window) { w.Signals[0].BaselineWindows = 1; w.Signals[0].FiresInBaseline = 2 }},
 		{name: "unknown signal", mutate: func(w *Window) { w.Signals[0].ID = "unknown_signal" }},
-		{name: "duplicate signal", mutate: func(w *Window) { w.Signals = append(w.Signals, w.Signals[0]) }},
 		{name: "negative minutes", mutate: func(w *Window) { w.Minutes = -1 }},
 		{name: "negative duration", mutate: func(w *Window) { w.DurationSeconds = -1 }},
 		{name: "negative samples", mutate: func(w *Window) { w.Samples = -1 }},
@@ -394,5 +393,93 @@ func TestDeterministicOutput(t *testing.T) {
 	}
 	if string(firstJSON) != string(thirdJSON) {
 		t.Fatalf("output depends on input signal order:\n%s\n%s", firstJSON, thirdJSON)
+	}
+}
+
+func TestAvailabilityFloorIsRestricted(t *testing.T) {
+	cfg, err := DefaultConfig()
+	if err != nil {
+		t.Fatalf("DefaultConfig: %v", err)
+	}
+	scrapeFailure := []Signal{
+		obs("wireguard_scrape_failure", 1),
+		obs("firewall_scrape_failure", 1),
+	}
+	window := goldenWindow(scrapeFailure...)
+	window.PeersInvolved = map[string]int{"availability": 1}
+	output, err := cfg.Score(window)
+	if err != nil {
+		t.Fatalf("Score: %v", err)
+	}
+	if output.FloorApplied {
+		t.Fatalf("lone scrape failure must not apply the availability floor: %+v", output)
+	}
+	if output.Band != BandIgnore {
+		t.Fatalf("lone scrape failure band = %q, want ignore", output.Band)
+	}
+
+	for _, id := range []string{"service_down", "always_on_silent", "config_sync_failure"} {
+		t.Run(id, func(t *testing.T) {
+			window := goldenWindow(obs(id, 1))
+			window.PeersInvolved = map[string]int{"availability": 1}
+			output, err := cfg.Score(window)
+			if err != nil {
+				t.Fatalf("Score: %v", err)
+			}
+			if !output.FloorApplied || output.Band != BandSendDirect {
+				t.Fatalf("signal %q should hit the availability floor: band=%q floor=%v", id, output.Band, output.FloorApplied)
+			}
+		})
+	}
+}
+
+func TestRepeatedObservationSaturation(t *testing.T) {
+	observation := obs("lateral_drop_guest_to_all", 1000000)
+	counts := []int{1, 10, 100}
+	previous := -1.0
+	for _, count := range counts {
+		signals := make([]Signal, 0, count)
+		for i := 0; i < count; i++ {
+			signals = append(signals, observation)
+		}
+		window := goldenWindow(signals...)
+		output, err := Score(window)
+		if err != nil {
+			t.Fatalf("Score(count=%d): %v", count, err)
+		}
+		lateral := 0.0
+		for _, family := range output.Families {
+			if family.ID == "lateral" {
+				lateral = family.Score
+			}
+		}
+		if lateral <= previous {
+			t.Fatalf("lateral score at %d repeats = %v, want above %v", count, lateral, previous)
+		}
+		if lateral >= 20 {
+			t.Fatalf("lateral score at %d repeats = %v, must stay below weight 20", count, lateral)
+		}
+		previous = lateral
+	}
+}
+
+func TestSleepingLaptopFilterDoesNotExcuseMixedFamily(t *testing.T) {
+	window := goldenWindow(obs("endpoint_changes", 1.4766), obs("always_on_silent", 1))
+	window.PeersInvolved = map[string]int{"identity": 1, "availability": 2}
+	window.Context.SleepingLaptops = 1
+	output, err := Score(window)
+	if err != nil {
+		t.Fatalf("Score: %v", err)
+	}
+	if len(output.Filters) != 1 || output.Filters[0].ID != FilterSleepingLaptops {
+		t.Fatalf("filters = %+v, want sleeping_laptops", output.Filters)
+	}
+	if len(output.Filters[0].Families) != 1 || output.Filters[0].Families[0] != "identity" {
+		t.Fatalf("mixed availability family must not be excused: filtered families = %v", output.Filters[0].Families)
+	}
+	for _, family := range output.Families {
+		if family.ID == "availability" && len(family.Signals) == 0 {
+			t.Fatal("availability signals were filtered despite a mixed family")
+		}
 	}
 }

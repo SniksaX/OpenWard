@@ -89,7 +89,7 @@ func generateSyntheticTraces(seed int64) []Trace {
 	add("tunnel_or_service_down", baseWindow(
 		[]Signal{
 			syntheticSignal("service_down", 1, f),
-			syntheticSignal("always_on_peer_silent", 1, f),
+			syntheticSignal("always_on_silent", 1, f),
 		},
 		map[string]int{"availability": 1},
 		duration(), samples(), Context{HourLocal: hour(), Weekday: weekday()},
@@ -109,7 +109,7 @@ func generateSyntheticTraces(seed int64) []Trace {
 	add("laptop_sleep", baseWindow(
 		[]Signal{
 			syntheticSignal("endpoint_changes", 2, f),
-			syntheticSignal("always_on_peer_silent", 1, f),
+			syntheticSignal("always_on_silent", 1, f),
 		},
 		map[string]int{"identity": 1, "availability": 1},
 		duration(), samples(), Context{HourLocal: hour(), Weekday: weekday(), SleepingLaptops: 1},
