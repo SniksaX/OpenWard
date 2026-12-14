@@ -7,6 +7,9 @@ import (
 	"net/http"
 	"strings"
 	"unicode/utf8"
+
+	"openward/src/metrics"
+	"openward/src/utils"
 )
 
 // MetricsTokenMinLength is the minimum accepted METRICS_TOKEN length.
@@ -26,7 +29,6 @@ func MetricsToken(token string) string {
 // addresses are read from RemoteAddr only; forwarded headers are not consulted
 // on the token path.
 func MetricsAuth(token string, next http.HandlerFunc) http.HandlerFunc {
-	adminOnly := RequireAdminIP(next)
 	tokenHash := sha256.Sum256([]byte(token))
 
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +41,13 @@ func MetricsAuth(token string, next http.HandlerFunc) http.HandlerFunc {
 				}
 			}
 		}
-		adminOnly(w, r)
+		message, denied := adminIPDenial(r)
+		if !denied {
+			next.ServeHTTP(w, r)
+			return
+		}
+		metrics.RecordDenied(metrics.DeniedMetricsToken)
+		utils.WriteError(w, http.StatusForbidden, message)
 	}
 }
 

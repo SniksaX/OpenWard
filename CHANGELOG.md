@@ -7,6 +7,14 @@ All notable changes to OpenWard are documented in this file.
 ### Added
 
 - Host metrics for memory, load, CPU, disk and inode usage, uptime, conntrack, file descriptors, NIC counters, service state, WireGuard config sync state, peer always-on and peer endpoint info.
+- Placeholder alert rules and promtool tests for the host, service, WireGuard state and scrape metrics.
+- API denial counters and a failed login counter with a closed reason set and no username or IP labels.
+- Wardbell deterministic scoring package with embedded placeholder configuration, bands, floors, harmless-cause filters, confidence, verifier contract and fail-open gate.
+- Synthetic trace corpus, deterministic generator, replay command with a golden baseline, and a Wardbell CI workflow.
+
+### Changed
+
+- `docs/wardbell.md` sections 3 to 6 and 9 describe the implemented families, formula, bands, filters, verifier contract and remaining work. Nothing is measured yet.
 
 ## 0.7.2 - 2026-12-12
 

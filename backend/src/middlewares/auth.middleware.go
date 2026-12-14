@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"openward/src/metrics"
 	"openward/src/utils"
 )
 
@@ -29,12 +30,14 @@ func RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		if tokenString == "" {
+			metrics.RecordDenied(metrics.DeniedUnauthorized)
 			utils.WriteError(w, http.StatusUnauthorized, "Authentication required")
 			return
 		}
 
 		claims, err := utils.ValidateToken(tokenString)
 		if err != nil {
+			metrics.RecordDenied(metrics.DeniedUnauthorized)
 			utils.WriteError(w, http.StatusUnauthorized, "Invalid or expired token")
 			return
 		}
@@ -51,6 +54,7 @@ func RequireRole(role string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		got, ok := r.Context().Value(CtxRole).(string)
 		if !ok || got != role {
+			metrics.RecordDenied(metrics.DeniedForbidden)
 			utils.WriteError(w, http.StatusForbidden, "Insufficient role")
 			return
 		}

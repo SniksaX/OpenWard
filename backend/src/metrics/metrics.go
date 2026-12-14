@@ -40,7 +40,8 @@ func New(collector stats.Collector) *Metrics {
 		Buckets: prometheus.DefBuckets,
 	}, []string{"route", "method", "code"})
 	endpointChanges := newEndpointChangeCollector(collector)
-	registry.MustRegister(peerMetrics, httpDuration, endpointChanges)
+	denials := newDenialCollector()
+	registry.MustRegister(peerMetrics, httpDuration, endpointChanges, denials)
 	return &Metrics{registry: registry, httpDuration: httpDuration, peerMetrics: peerMetrics}
 }
 

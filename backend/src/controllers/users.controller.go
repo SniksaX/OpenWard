@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"openward/src/db"
+	"openward/src/metrics"
 	"openward/src/services"
 	"openward/src/types"
 	"openward/src/utils"
@@ -67,6 +68,7 @@ func (c *UsersController) Login(w http.ResponseWriter, r *http.Request) {
 
 	token, err := services.AuthenticateUser(req, c.Repo)
 	if err != nil {
+		metrics.RecordLoginFailure()
 		utils.WriteError(w, http.StatusUnauthorized, err.Error())
 		return
 	}

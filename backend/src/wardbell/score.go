@@ -1,0 +1,247 @@
+package wardbell
+
+import (
+	"errors"
+	"fmt"
+	"math"
+)
+
+// Filter IDs are fixed labels.
+const (
+	FilterMaintenanceWindow = "maintenance_window"
+	FilterSleepingLaptops   = "sleeping_laptops"
+)
+
+// isolationFamily is never suppressed by the maintenance filter.
+const isolationFamily = "isolation_breach"
+
+// Score computes the deterministic placeholder score, band, confidence and
+// applied harmless-cause filters for one window.
+func Score(window Window) (Output, error) {
+	cfg, err := DefaultConfig()
+	if err != nil {
+		return Output{}, err
+	}
+	return cfg.Score(window)
+}
+
+// Score computes the deterministic placeholder score for one window.
+func (c Config) Score(window Window) (Output, error) {
+	if err := c.Validate(); err != nil {
+		return Output{}, err
+	}
+	if err := validateWindow(c, window); err != nil {
+		return Output{}, err
+	}
+
+	present := make(map[string]Signal, len(window.Signals))
+	for _, signal := range window.Signals {
+		present[signal.ID] = signal
+	}
+
+	filtered := make(map[string]bool, len(present))
+	filters := make([]FilterApplication, 0, 2)
+
+	// Maintenance suppresses every family except isolation_breach, which is
+	// never filtered.
+	if window.Context.MaintenanceWindow {
+		families := make([]string, 0, len(c.FamilyOrder))
+		signals := make([]string, 0)
+		for _, family := range c.FamilyOrder {
+			if family == isolationFamily {
+				continue
+			}
+			suppressed := make([]string, 0)
+			for _, id := range c.Families[family] {
+				if _, ok := present[id]; ok && !filtered[id] {
+					filtered[id] = true
+					suppressed = append(suppressed, id)
+				}
+			}
+			if len(suppressed) > 0 {
+				families = append(families, family)
+				signals = append(signals, suppressed...)
+			}
+		}
+		if len(signals) > 0 {
+			filters = append(filters, FilterApplication{ID: FilterMaintenanceWindow, Families: families, Signals: signals})
+		}
+	}
+
+	// Sleeping laptops excuse identity and availability signals, but only when
+	// every peer involved in that family is counted as a sleeping laptop. The
+	// input carries only per-family counts, so a mixed family is not excused.
+	if window.Context.SleepingLaptops > 0 {
+		families := make([]string, 0, 2)
+		signals := make([]string, 0)
+		for _, family := range []string{"identity", "availability"} {
+			peers := window.PeersInvolved[family]
+			if peers <= 0 || window.Context.SleepingLaptops < peers {
+				continue
+			}
+			suppressed := make([]string, 0)
+			for _, id := range c.Families[family] {
+				if _, ok := present[id]; ok && !filtered[id] {
+					filtered[id] = true
+					suppressed = append(suppressed, id)
+				}
+			}
+			if len(suppressed) > 0 {
+				families = append(families, family)
+				signals = append(signals, suppressed...)
+			}
+		}
+		if len(signals) > 0 {
+			filters = append(filters, FilterApplication{ID: FilterSleepingLaptops, Families: families, Signals: signals})
+		}
+	}
+
+	families := make([]FamilyScore, 0, len(c.FamilyOrder))
+	total := 0.0
+	familiesFired := 0
+	for _, family := range c.FamilyOrder {
+		x := 0.0
+		scores := make([]SignalScore, 0, len(c.Families[family]))
+		for _, id := range c.Families[family] {
+			if filtered[id] {
+				continue
+			}
+			signal, ok := present[id]
+			if !ok {
+				continue
+			}
+			idf := math.Log(1 + float64(signal.BaselineWindows)/(1+float64(signal.FiresInBaseline)))
+			intensity := clamp((signal.Value-signal.BaselineMedian)/c.Scales[id], 0, 1)
+			x += idf * intensity
+			scores = append(scores, SignalScore{ID: id, Idf: idf, Intensity: intensity})
+		}
+		saturation := 0.0
+		if x > 0 {
+			saturation = x / (x + c.SaturationK)
+			familiesFired++
+		}
+		familyScore := c.Weights[family] * saturation
+		total += familyScore
+		families = append(families, FamilyScore{ID: family, X: x, Score: familyScore, Signals: scores})
+	}
+
+	band := BandIgnore
+	floorApplied := false
+	for _, floor := range c.Floors {
+		for _, family := range families {
+			if family.ID == floor.Family && family.X > floor.XAbove {
+				band = floor.Band
+				floorApplied = true
+				break
+			}
+		}
+		if floorApplied {
+			break
+		}
+	}
+	if !floorApplied {
+		switch {
+		case total < c.Bands.IgnoreBelow:
+			band = BandIgnore
+		case total < c.Bands.GreyBelow:
+			band = BandGrey
+		default:
+			band = BandSendDirect
+		}
+	}
+
+	return Output{
+		Score:        total,
+		Confidence:   c.confidence(window, familiesFired),
+		Band:         band,
+		FloorApplied: floorApplied,
+		Families:     families,
+		Filters:      filters,
+	}, nil
+}
+
+// confidence is a placeholder weighted mean of four saturating terms. A single
+// short blip with one peer, one sample and one family stays low.
+func (c Config) confidence(window Window, familiesFired int) float64 {
+	peers := 0
+	for _, family := range c.FamilyOrder {
+		if count := window.PeersInvolved[family]; count > peers {
+			peers = count
+		}
+	}
+	duration := clamp(float64(window.DurationSeconds)/c.Confidence.DurationFullSeconds, 0, 1)
+	peerTerm := clamp(float64(peers)/c.Confidence.PeersFull, 0, 1)
+	samples := clamp(float64(window.Samples)/c.Confidence.SamplesFull, 0, 1)
+	families := clamp(float64(familiesFired)/c.Confidence.FamiliesFull, 0, 1)
+	value := duration*c.Confidence.DurationWeight +
+		peerTerm*c.Confidence.PeersWeight +
+		samples*c.Confidence.SamplesWeight +
+		families*c.Confidence.FamiliesWeight
+	return clamp(value, 0, 1)
+}
+
+func validateWindow(c Config, window Window) error {
+	if window.Minutes < 0 {
+		return errors.New("wardbell: window minutes must be non-negative")
+	}
+	if window.DurationSeconds < 0 {
+		return errors.New("wardbell: window duration_seconds must be non-negative")
+	}
+	if window.Samples < 0 {
+		return errors.New("wardbell: window samples must be non-negative")
+	}
+	if window.Context.SleepingLaptops < 0 {
+		return errors.New("wardbell: context sleeping_laptops must be non-negative")
+	}
+	if window.Context.HourLocal < 0 || window.Context.HourLocal > 23 {
+		return errors.New("wardbell: context hour_local must be between 0 and 23")
+	}
+	if window.Context.Weekday < 0 || window.Context.Weekday > 6 {
+		return errors.New("wardbell: context weekday must be between 0 and 6")
+	}
+	for family, count := range window.PeersInvolved {
+		if _, ok := c.Families[family]; !ok {
+			return fmt.Errorf("wardbell: unknown family %q in peers_involved", family)
+		}
+		if count < 0 {
+			return fmt.Errorf("wardbell: peers_involved[%q] must be non-negative", family)
+		}
+	}
+	seen := make(map[string]bool, len(window.Signals))
+	for _, signal := range window.Signals {
+		if _, ok := c.Scales[signal.ID]; !ok {
+			return fmt.Errorf("wardbell: unknown signal %q", signal.ID)
+		}
+		if seen[signal.ID] {
+			return fmt.Errorf("wardbell: duplicate signal %q", signal.ID)
+		}
+		seen[signal.ID] = true
+		if !finiteNonNegative(signal.Value) {
+			return fmt.Errorf("wardbell: signal %q value must be finite and non-negative", signal.ID)
+		}
+		if !finiteNonNegative(signal.BaselineMedian) {
+			return fmt.Errorf("wardbell: signal %q baseline_median must be finite and non-negative", signal.ID)
+		}
+		if signal.FiresInBaseline < 0 || signal.BaselineWindows < 0 {
+			return fmt.Errorf("wardbell: signal %q baseline counts must be non-negative", signal.ID)
+		}
+		if signal.FiresInBaseline > signal.BaselineWindows {
+			return fmt.Errorf("wardbell: signal %q fires_in_baseline exceeds baseline_windows", signal.ID)
+		}
+	}
+	return nil
+}
+
+func finiteNonNegative(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0) && value >= 0
+}
+
+func clamp(value, low, high float64) float64 {
+	if value < low {
+		return low
+	}
+	if value > high {
+		return high
+	}
+	return value
+}

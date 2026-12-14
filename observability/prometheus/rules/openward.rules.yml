@@ -109,3 +109,123 @@ groups:
         annotations:
           summary: "Server peer has been silent"
           description: "A peer in a server zone has not handshaked for more than 15 minutes. Only valid if those peers use PersistentKeepalive; verify on the server before trusting it."
+
+      - alert: OpenWardHostDiskHigh
+        # placeholder, calibrate from recorded traces in v0.8.0
+        expr: openward_host_disk_used_ratio > 0.85
+        for: 15m
+        labels:
+          severity: warning
+          signal: host_stress
+        annotations:
+          summary: "Host disk usage is high"
+          description: "A mounted filesystem is above the placeholder used-ratio threshold for 15 minutes. Placeholder threshold, calibrate from recorded traces in v0.8.0."
+
+      - alert: OpenWardHostInodesHigh
+        # placeholder, calibrate from recorded traces in v0.8.0
+        expr: openward_host_inodes_used_ratio > 0.85
+        for: 15m
+        labels:
+          severity: warning
+          signal: host_stress
+        annotations:
+          summary: "Host inode usage is high"
+          description: "A mounted filesystem is above the placeholder inode-ratio threshold for 15 minutes. Placeholder threshold, calibrate from recorded traces in v0.8.0."
+
+      - alert: OpenWardHostMemoryLow
+        # placeholder, calibrate from recorded traces in v0.8.0
+        expr: (openward_host_memory_available_bytes / openward_host_memory_total_bytes) < 0.1 and openward_host_memory_total_bytes > 0
+        for: 10m
+        labels:
+          severity: warning
+          signal: host_stress
+        annotations:
+          summary: "Host available memory is low"
+          description: "Available memory is below the placeholder fraction of total memory for 10 minutes. Placeholder threshold, calibrate from recorded traces in v0.8.0."
+
+      - alert: OpenWardHostLoadHigh
+        # placeholder, calibrate from recorded traces in v0.8.0
+        expr: openward_host_load5 > 4
+        for: 10m
+        labels:
+          severity: warning
+          signal: host_stress
+        annotations:
+          summary: "Host load is high"
+          description: "The five minute load average is above the placeholder absolute threshold for 10 minutes; core count is not available, so this is not normalized per core. Placeholder threshold, calibrate from recorded traces in v0.8.0."
+
+      - alert: OpenWardHostConntrackHigh
+        # placeholder, calibrate from recorded traces in v0.8.0
+        expr: (openward_host_conntrack_entries / openward_host_conntrack_max) > 0.8 and openward_host_conntrack_max > 0
+        for: 10m
+        labels:
+          severity: warning
+          signal: host_stress
+        annotations:
+          summary: "Host conntrack table is filling up"
+          description: "Conntrack entries are above the placeholder fraction of the maximum for 10 minutes. Placeholder threshold, calibrate from recorded traces in v0.8.0."
+
+      - alert: OpenWardHostFdsHigh
+        # placeholder, calibrate from recorded traces in v0.8.0
+        expr: (openward_host_fds_allocated / openward_host_fds_max) > 0.8 and openward_host_fds_max > 0
+        for: 10m
+        labels:
+          severity: warning
+          signal: host_stress
+        annotations:
+          summary: "Host file descriptors are filling up"
+          description: "Allocated file descriptors are above the placeholder fraction of the maximum for 10 minutes. Placeholder threshold, calibrate from recorded traces in v0.8.0."
+
+      - alert: OpenWardServiceDown
+        # placeholder, calibrate from recorded traces in v0.8.0
+        expr: openward_service_up == 0
+        for: 2m
+        labels:
+          severity: critical
+          signal: availability
+        annotations:
+          summary: "An allowlisted service is not active"
+          description: "An allowlisted unit is not active for 2 minutes. Placeholder duration, calibrate from recorded traces in v0.8.0."
+
+      - alert: OpenWardWGConfigSyncFailing
+        # placeholder, calibrate from recorded traces in v0.8.0
+        expr: openward_wg_config_sync_success == 0 and openward_wg_config_last_sync_timestamp_seconds > 0
+        for: 5m
+        labels:
+          severity: warning
+          signal: availability
+        annotations:
+          summary: "WireGuard config sync is failing"
+          description: "The last wg0.conf sync attempt failed after at least one attempt. The timestamp guard avoids firing before the first sync. Placeholder duration, calibrate from recorded traces in v0.8.0."
+
+      - alert: OpenWardWGPeersMismatch
+        # placeholder, calibrate from recorded traces in v0.8.0
+        expr: openward_wg_peers_db_active != openward_wg_peers_kernel
+        for: 10m
+        labels:
+          severity: warning
+          signal: availability
+        annotations:
+          summary: "Database and kernel peer counts differ"
+          description: "Active peers in the database differ from peers reported by the kernel for 10 minutes. Placeholder duration, calibrate from recorded traces in v0.8.0."
+
+      - alert: OpenWardAnyScrapeFailing
+        # placeholder, calibrate from recorded traces in v0.8.0
+        expr: '{__name__=~"openward_(wireguard|firewall|host|host_disk|service|wg_config)_scrape_success"} == 0'
+        for: 5m
+        labels:
+          severity: warning
+          signal: down
+        annotations:
+          summary: "An OpenWard scrape success gauge is zero"
+          description: "A collector reports scrape success 0 for 5 minutes. The existing per-collector alerts may fire sooner. Placeholder duration, calibrate from recorded traces in v0.8.0."
+
+      - alert: OpenWardHostRebooted
+        # placeholder, calibrate from recorded traces in v0.8.0
+        expr: changes(openward_host_boot_time_seconds[15m]) > 0
+        labels:
+          severity: warning
+          signal: availability
+        annotations:
+          summary: "Host boot time changed"
+          description: "The host boot time changed within the placeholder 15 minute window, which indicates a host reboot or a clock change. Placeholder window, calibrate from recorded traces in v0.8.0."

@@ -1,0 +1,722 @@
+{
+  "synthetic": true,
+  "placeholders": true,
+  "traces": [
+    {
+      "scenario": "server_pings_user",
+      "label": "real",
+      "band": "send_direct",
+      "score": 29.861225813733586,
+      "confidence": 0.65,
+      "floor_applied": true,
+      "window": {
+        "minutes": 5,
+        "signals": [
+          {
+            "id": "mirror_drop_server_to_admin",
+            "value": 5.1420145626524665,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          },
+          {
+            "id": "mirror_drop_server_to_humans",
+            "value": 2.5710072813262332,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          }
+        ],
+        "peers_involved": {
+          "isolation_breach": 1
+        },
+        "duration_seconds": 348,
+        "samples": 13,
+        "context": {
+          "maintenance_window": false,
+          "sleeping_laptops": 0,
+          "hour_local": 14,
+          "weekday": 2
+        }
+      },
+      "families": [
+        {
+          "id": "isolation_breach",
+          "x": 6.973155401972465,
+          "score": 29.861225813733586,
+          "signals": [
+            {
+              "id": "mirror_drop_server_to_admin",
+              "idf": 4.605170185988092,
+              "intensity": 1
+            },
+            {
+              "id": "mirror_drop_server_to_humans",
+              "idf": 4.605170185988092,
+              "intensity": 0.5142014562652466
+            }
+          ]
+        },
+        {
+          "id": "lateral",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "identity",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "data_movement",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "availability",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "host_stress",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        }
+      ],
+      "filters": []
+    },
+    {
+      "scenario": "port_scan_guest_or_employee",
+      "label": "real",
+      "band": "grey",
+      "score": 15.865754279189147,
+      "confidence": 0.6,
+      "floor_applied": false,
+      "window": {
+        "minutes": 5,
+        "signals": [
+          {
+            "id": "lateral_drop_guest_to_all",
+            "value": 21.354744246766046,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          }
+        ],
+        "peers_involved": {
+          "lateral": 1
+        },
+        "duration_seconds": 304,
+        "samples": 9,
+        "context": {
+          "maintenance_window": false,
+          "sleeping_laptops": 0,
+          "hour_local": 4,
+          "weekday": 1
+        }
+      },
+      "families": [
+        {
+          "id": "isolation_breach",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "lateral",
+          "x": 4.605170185988092,
+          "score": 15.865754279189147,
+          "signals": [
+            {
+              "id": "lateral_drop_guest_to_all",
+              "idf": 4.605170185988092,
+              "intensity": 1
+            }
+          ]
+        },
+        {
+          "id": "identity",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "data_movement",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "availability",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "host_stress",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        }
+      ],
+      "filters": []
+    },
+    {
+      "scenario": "stolen_key_new_endpoint",
+      "label": "real",
+      "band": "grey",
+      "score": 17.671436957097665,
+      "confidence": 0.65,
+      "floor_applied": false,
+      "window": {
+        "minutes": 5,
+        "signals": [
+          {
+            "id": "endpoint_changes",
+            "value": 3.9100534532607103,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          },
+          {
+            "id": "new_endpoint",
+            "value": 0.9775133633151776,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          }
+        ],
+        "peers_involved": {
+          "identity": 1
+        },
+        "duration_seconds": 330,
+        "samples": 16,
+        "context": {
+          "maintenance_window": false,
+          "sleeping_laptops": 0,
+          "hour_local": 15,
+          "weekday": 5
+        }
+      },
+      "families": [
+        {
+          "id": "isolation_breach",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "lateral",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "identity",
+          "x": 9.106785583132094,
+          "score": 17.671436957097665,
+          "signals": [
+            {
+              "id": "endpoint_changes",
+              "idf": 4.605170185988092,
+              "intensity": 1
+            },
+            {
+              "id": "new_endpoint",
+              "idf": 4.605170185988092,
+              "intensity": 0.9775133633151776
+            }
+          ]
+        },
+        {
+          "id": "data_movement",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "availability",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "host_stress",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        }
+      ],
+      "filters": []
+    },
+    {
+      "scenario": "tunnel_or_service_down",
+      "label": "real",
+      "band": "send_direct",
+      "score": 8.743106274970799,
+      "confidence": 0.6409999999999999,
+      "floor_applied": true,
+      "window": {
+        "minutes": 5,
+        "signals": [
+          {
+            "id": "service_down",
+            "value": 0.9063016389453206,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          },
+          {
+            "id": "always_on_peer_silent",
+            "value": 0.9063016389453206,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          }
+        ],
+        "peers_involved": {
+          "availability": 1
+        },
+        "duration_seconds": 291,
+        "samples": 16,
+        "context": {
+          "maintenance_window": false,
+          "sleeping_laptops": 0,
+          "hour_local": 4,
+          "weekday": 3
+        }
+      },
+      "families": [
+        {
+          "id": "isolation_breach",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "lateral",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "identity",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "data_movement",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "availability",
+          "x": 8.347346574366268,
+          "score": 8.743106274970799,
+          "signals": [
+            {
+              "id": "always_on_peer_silent",
+              "idf": 4.605170185988092,
+              "intensity": 0.9063016389453206
+            },
+            {
+              "id": "service_down",
+              "idf": 4.605170185988092,
+              "intensity": 0.9063016389453206
+            }
+          ]
+        },
+        {
+          "id": "host_stress",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        }
+      ],
+      "filters": []
+    },
+    {
+      "scenario": "large_legitimate_download",
+      "label": "benign",
+      "band": "ignore",
+      "score": 8.470264937870208,
+      "confidence": 0.6429999999999999,
+      "floor_applied": false,
+      "window": {
+        "minutes": 5,
+        "signals": [
+          {
+            "id": "rx_spike",
+            "value": 1393034.9739146908,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          },
+          {
+            "id": "tx_spike",
+            "value": 464344.99130489695,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          }
+        ],
+        "peers_involved": {
+          "data_movement": 1
+        },
+        "duration_seconds": 293,
+        "samples": 12,
+        "context": {
+          "maintenance_window": false,
+          "sleeping_laptops": 0,
+          "hour_local": 4,
+          "weekday": 0
+        }
+      },
+      "families": [
+        {
+          "id": "isolation_breach",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "lateral",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "identity",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "data_movement",
+          "x": 6.64449562350546,
+          "score": 8.470264937870208,
+          "signals": [
+            {
+              "id": "rx_spike",
+              "idf": 4.605170185988092,
+              "intensity": 1
+            },
+            {
+              "id": "tx_spike",
+              "idf": 4.605170185988092,
+              "intensity": 0.4428338921593637
+            }
+          ]
+        },
+        {
+          "id": "availability",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "host_stress",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        }
+      ],
+      "filters": []
+    },
+    {
+      "scenario": "laptop_sleep",
+      "label": "benign",
+      "band": "ignore",
+      "score": 0,
+      "confidence": 0.504,
+      "floor_applied": false,
+      "window": {
+        "minutes": 5,
+        "signals": [
+          {
+            "id": "endpoint_changes",
+            "value": 2.1151513696687467,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          },
+          {
+            "id": "always_on_peer_silent",
+            "value": 1.0575756848343734,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          }
+        ],
+        "peers_involved": {
+          "availability": 1,
+          "identity": 1
+        },
+        "duration_seconds": 254,
+        "samples": 12,
+        "context": {
+          "maintenance_window": false,
+          "sleeping_laptops": 1,
+          "hour_local": 18,
+          "weekday": 5
+        }
+      },
+      "families": [
+        {
+          "id": "isolation_breach",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "lateral",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "identity",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "data_movement",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "availability",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "host_stress",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        }
+      ],
+      "filters": [
+        {
+          "id": "sleeping_laptops",
+          "families": [
+            "identity",
+            "availability"
+          ],
+          "signals": [
+            "endpoint_changes",
+            "always_on_peer_silent"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": "self_healing_blip",
+      "label": "benign",
+      "band": "ignore",
+      "score": 4.42364996862624,
+      "confidence": 0.21466666666666667,
+      "floor_applied": false,
+      "window": {
+        "minutes": 5,
+        "signals": [
+          {
+            "id": "load_high",
+            "value": 5.884646437890153,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          },
+          {
+            "id": "disk_used_high",
+            "value": 0.1961548812630051,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          }
+        ],
+        "peers_involved": {
+          "host_stress": 1
+        },
+        "duration_seconds": 48,
+        "samples": 1,
+        "context": {
+          "maintenance_window": false,
+          "sleeping_laptops": 0,
+          "hour_local": 5,
+          "weekday": 1
+        }
+      },
+      "families": [
+        {
+          "id": "isolation_breach",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "lateral",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "identity",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "data_movement",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "availability",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "host_stress",
+          "x": 9.210340371976184,
+          "score": 4.42364996862624,
+          "signals": [
+            {
+              "id": "load_high",
+              "idf": 4.605170185988092,
+              "intensity": 1
+            },
+            {
+              "id": "disk_used_high",
+              "idf": 4.605170185988092,
+              "intensity": 1
+            }
+          ]
+        }
+      ],
+      "filters": []
+    },
+    {
+      "scenario": "planned_maintenance",
+      "label": "benign",
+      "band": "ignore",
+      "score": 0,
+      "confidence": 0.4833333333333333,
+      "floor_applied": false,
+      "window": {
+        "minutes": 5,
+        "signals": [
+          {
+            "id": "service_down",
+            "value": 0.9209282328295713,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          },
+          {
+            "id": "endpoint_changes",
+            "value": 1.8418564656591425,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          },
+          {
+            "id": "lateral_drop_guest_to_all",
+            "value": 18.418564656591425,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          },
+          {
+            "id": "rx_spike",
+            "value": 1381392.3492443569,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          }
+        ],
+        "peers_involved": {
+          "availability": 1,
+          "data_movement": 1,
+          "identity": 1,
+          "lateral": 1
+        },
+        "duration_seconds": 356,
+        "samples": 8,
+        "context": {
+          "maintenance_window": true,
+          "sleeping_laptops": 0,
+          "hour_local": 9,
+          "weekday": 5
+        }
+      },
+      "families": [
+        {
+          "id": "isolation_breach",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "lateral",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "identity",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "data_movement",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "availability",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        },
+        {
+          "id": "host_stress",
+          "x": 0,
+          "score": 0,
+          "signals": []
+        }
+      ],
+      "filters": [
+        {
+          "id": "maintenance_window",
+          "families": [
+            "lateral",
+            "identity",
+            "data_movement",
+            "availability"
+          ],
+          "signals": [
+            "lateral_drop_guest_to_all",
+            "endpoint_changes",
+            "rx_spike",
+            "service_down"
+          ]
+        }
+      ]
+    }
+  ]
+}
