@@ -1,0 +1,36 @@
+name: wardbell
+
+on:
+  pull_request:
+    paths:
+      - backend/src/wardbell/**
+      - backend/go.mod
+      - backend/go.sum
+      - .github/workflows/wardbell.yml
+  push:
+    branches: [main]
+    paths:
+      - backend/src/wardbell/**
+      - backend/go.mod
+      - backend/go.sum
+      - .github/workflows/wardbell.yml
+
+permissions:
+  contents: read
+
+jobs:
+  wardbell:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Test Wardbell package
+        run: go test ./src/wardbell -count=1
+      - name: Replay synthetic traces
+        run: go run ./src/wardbell/cmd/wardbell-replay
