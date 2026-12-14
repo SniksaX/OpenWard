@@ -38,6 +38,7 @@ type fakePrometheus struct {
 	raw        []byte
 	failQuery  string
 	emptyQuery string
+	queryHook  func(query string) (string, bool)
 }
 
 func (f *fakePrometheus) setQuery(template, window, value string) {
@@ -59,13 +60,17 @@ func (f *fakePrometheus) setSignal(queries *wardbell.QueryConfig, id, field, val
 }
 
 func (f *fakePrometheus) historyQuery(queries *wardbell.QueryConfig) string {
-	return wardbell.RenderQuery(queries.History, "15m")
+	return wardbell.RenderHistoryQuery(queries.History, "15m", queries.HistoryJob)
+}
+
+func (f *fakePrometheus) setHistoryValue(queries *wardbell.QueryConfig, token, value string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.responses[wardbell.RenderHistoryQuery(queries.History, token, queries.HistoryJob)] = value
 }
 
 func (f *fakePrometheus) setHistory(queries *wardbell.QueryConfig, value string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.responses[f.historyQuery(queries)] = value
+	f.setHistoryValue(queries, "15m", value)
 }
 
 func (f *fakePrometheus) failHistory(queries *wardbell.QueryConfig) {
@@ -131,6 +136,12 @@ func newFakePrometheus(t *testing.T) (*httptest.Server, *fakePrometheus, *wardbe
 		if fake.emptyQuery != "" && query == fake.emptyQuery {
 			_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"vector","result":[]}}`))
 			return
+		}
+		if fake.queryHook != nil {
+			if hooked, ok := fake.queryHook(query); ok {
+				fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1700000000,"%s"]}]}}`, hooked)
+				return
+			}
 		}
 		value := fake.responses[query]
 		if value == "" {
@@ -653,7 +664,7 @@ func TestBaselineWindowsFromWindow(t *testing.T) {
 			}
 
 			promServer, prom, queryConfig := newFakePrometheus(t)
-			prom.setQuery(queryConfig.History, tc.token, "100000")
+			prom.setHistoryValue(queryConfig, tc.token, "100000")
 			amServer, _ := newFakeAlertmanager(t)
 			clock := &testClock{now: time.Unix(1700000000, 0)}
 			svc := newTestService(t, promServer.URL, amServer.URL, clock, func(c *Config) {
@@ -839,4 +850,37 @@ func TestUncalibratedHistoryKeepsFloorSignals(t *testing.T) {
 			t.Fatalf("alert = %+v", alert)
 		}
 	})
+}
+
+func TestHistorySelectorIgnoresUnrelatedTarget(t *testing.T) {
+	promServer, prom, queries := newFakePrometheus(t)
+	history := wardbell.RenderHistoryQuery(queries.History, "15m", queries.HistoryJob)
+	if !strings.Contains(history, `up{job="openward"}`) {
+		t.Fatalf("history query = %q, want OpenWard job selector", history)
+	}
+	prom.mu.Lock()
+	prom.queryHook = func(query string) (string, bool) {
+		if strings.Contains(query, "count_over_time(up") {
+			if strings.Contains(query, `job="openward"`) {
+				return "672", true
+			}
+			// An unfiltered history query would include a newer unrelated
+			// target and shrink the available window count.
+			return "1", true
+		}
+		return "", false
+	}
+	prom.mu.Unlock()
+	amServer, _ := newFakeAlertmanager(t)
+	clock := &testClock{now: time.Unix(1700000000, 0)}
+	svc := newTestService(t, promServer.URL, amServer.URL, clock, nil)
+	window, err := svc.collectWindow(context.Background())
+	if err != nil {
+		t.Fatalf("collectWindow: %v", err)
+	}
+	for _, signal := range window.Signals {
+		if signal.BaselineWindows != 672 {
+			t.Fatalf("signal %q baseline windows = %d, want 672 despite a newer unrelated target", signal.ID, signal.BaselineWindows)
+		}
+	}
 }

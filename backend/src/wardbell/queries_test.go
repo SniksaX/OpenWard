@@ -40,9 +40,13 @@ func TestQueryValidationFailures(t *testing.T) {
 		{name: "empty history", mutate: func(q *QueryConfig) { q.History = "" }},
 		{name: "history without window", mutate: func(q *QueryConfig) { q.History = "count_over_time(up[7d])" }},
 		{name: "history without 7d", mutate: func(q *QueryConfig) { q.History = "count_over_time(up[7d:{{window}}])" }},
+		{name: "empty history job", mutate: func(q *QueryConfig) { q.HistoryJob = "" }},
+		{name: "history job with quote", mutate: func(q *QueryConfig) { q.HistoryJob = `openward"} or up{x="` }},
+		{name: "history job with space", mutate: func(q *QueryConfig) { q.HistoryJob = "open ward" }},
+		{name: "history without job placeholder", mutate: func(q *QueryConfig) { q.History = "min(count_over_time(up[7d]) / count_over_time(up[{{window}}]))" }},
 		{name: "missing signal", mutate: func(q *QueryConfig) { delete(q.Signals, "service_down") }},
 		{name: "extra signal", mutate: func(q *QueryConfig) {
-			q.Signals["bogus"] = SignalQueries{Value: "1", BaselineMedian: "1", FiresInBaseline: "1", BaselineWindows: 1}
+			q.Signals["bogus"] = SignalQueries{Value: "1", BaselineMedian: "1", FiresInBaseline: "1"}
 		}},
 		{name: "empty value query", mutate: func(q *QueryConfig) { v := q.Signals["service_down"]; v.Value = " "; q.Signals["service_down"] = v }},
 		{name: "unknown placeholder", mutate: func(q *QueryConfig) {
@@ -114,5 +118,27 @@ func TestLoadQueriesRejectsDuplicateSignalIDs(t *testing.T) {
 	_, err = LoadQueries([]byte(raw))
 	if err == nil || !strings.Contains(err.Error(), "duplicate") {
 		t.Fatalf("LoadQueries duplicate family key error = %v, want duplicate error", err)
+	}
+}
+
+func TestHistoryQueryJobSelector(t *testing.T) {
+	queries, err := DefaultQueries()
+	if err != nil {
+		t.Fatalf("DefaultQueries: %v", err)
+	}
+	if queries.HistoryJob != "openward" {
+		t.Fatalf("history_job = %q, want openward", queries.HistoryJob)
+	}
+	rendered := RenderHistoryQuery(queries.History, "15m", queries.HistoryJob)
+	if !strings.Contains(rendered, `up{job="openward"}`) {
+		t.Fatalf("history query = %q, want job-scoped up selector", rendered)
+	}
+	if strings.Contains(rendered, "{{") || strings.Contains(rendered, "}}") {
+		t.Fatalf("history query still has placeholders: %q", rendered)
+	}
+	// Rendering quotes the label so even an unvalidated value cannot inject.
+	injected := RenderHistoryQuery(queries.History, "15m", `openward"} or up{x="`)
+	if !strings.Contains(injected, `job="openward\"} or up{x=\""`) {
+		t.Fatalf("escaped history query = %q", injected)
 	}
 }
