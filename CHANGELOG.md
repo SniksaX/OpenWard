@@ -14,6 +14,7 @@ All notable changes to OpenWard are documented in this file.
 - The availability floor restricted to `service_down`, `always_on_silent` and `config_sync_failure`; repeated observations of one signal are allowed and saturate below the family weight.
 - `openward_peer_age_seconds{peer,zone}` and the `wardbell:always_on_silent` and `wardbell:young_peer` recording rules with promtool tests.
 - Wardbell service (`serve`, `once`) with embedded PromQL query config, Alertmanager posting, deduplication, resolve, fail-open self-failure alert and a noop verifier; deployment instructions in `docs/operations.md`.
+- Wardbell service computes baseline window counts from `WARDBELL_WINDOW`, rejects `WARDBELL_MODE=active` until a real verifier exists, and rejects duplicate signal IDs in configuration and query JSON; the self-failure alert uses severity `warning`.
 
 ### Changed
 

@@ -144,6 +144,12 @@ families (each with id, x, score and per-signal id, idf, intensity in config
 order) and the applied filters. There are no maps in the output, so the same
 input gives byte-identical JSON.
 
+The baseline window count `N` is computed from the service window as
+`7d / WARDBELL_WINDOW` (2016 at 5m, 672 at 15m, 336 at 30m) and the baseline
+subquery step equals the window, so `count_over_time` cannot exceed `N`.
+`N` is no longer stored in `queries.json`; the service rejects a window that
+does not divide 7d.
+
 Placeholder constants, all in `backend/src/wardbell/config.json` unless noted:
 family weights (35/20/20/10/10/5), per-signal scales, `saturation_k` 1.2, bands
 15 and 40, both floors, and confidence constants (300 s, 4, 12, 3 and weights
@@ -190,7 +196,10 @@ The gate (`Decider.Decide`) is fail-open:
   returns `notify` and records `band_not_grey` or `floor_applied`.
 
 No model call is made by this package. The verifier provider, timeout budget and
-logging of shadow verdicts are still missing. The synthetic replay in Phase 5
+logging of shadow verdicts are still missing. Until a real verifier exists the
+service rejects `WARDBELL_MODE=active` at startup; `off` and `shadow` are the
+only accepted modes, and suppression is reachable only by calling the Decider
+directly. The synthetic replay in Phase 5
 uses the deterministic scorer and bands only, not the verifier.
 
 ## 7. Evaluation
@@ -236,7 +245,7 @@ The CI gate is deterministic: recorded scenario traces are replayed through dete
 | v0.7.0 | Firewall drop counters and an endpoint change counter; `METRICS_TOKEN` bearer auth for `/metrics` in addition to the admin-zone source check; Docker Compose stack with Prometheus, Alertmanager and Grafana on host networking with loopback-only listeners; alert rules for all five signals with thresholds still placeholders. Rules are matched by source and destination range, so `wg0.conf` generation is unchanged. No AI. |
 | v0.7.1 | Observability fixes: removed `no-new-privileges` after container exec failures, made the rendered Alertmanager config readable by the container user, added `--check-running`, a runtime smoke test and a secrets bootstrap script. |
 | v0.7.2 | VPN opt-in for the three dashboards, admin-only dashboard links, `scripts/observability.sh`, and the corresponding docs and checks. |
-| Now (wardbell/service-phase3) | Implemented: restricted availability floor, repeated-observation saturation, peer age metric, `wardbell:always_on_silent` and `wardbell:young_peer` recording rules; Wardbell service (`serve`, `once`), embedded PromQL query config, Alertmanager posting, dedup and resolve, fail-open self-failure alert, package docs and deployment docs. |
+| Now (wardbell/service-phase3) | Implemented: restricted availability floor, repeated-observation saturation, peer age metric, `wardbell:always_on_silent` and `wardbell:young_peer` recording rules; Wardbell service (`serve`, `once`), embedded PromQL query config, Alertmanager posting, dedup and resolve, fail-open self-failure alert, baseline window computed from the service window, duplicate-key rejection, `active` mode gated on a real verifier, package docs and deployment docs. |
 | Still missing | The verifier model call, provider budget, prompt and shadow logging; suppression (no verifier exists); real fault-injection scripts and recorded real traces; SSH auth log metrics; per-peer firewall drops; any evaluation or fine-tuning; per-peer laptop flags for the sleeping filter. |
 | v0.8.0 | Fault-injection scripts, recorded real traces, model evaluation (prompted and fine-tuned) against the deterministic scorer, and threshold calibration from the recorded traces. |
 | Later | AI verifier in shadow mode on the gateway, evaluation of the three systems, fine-tuning if needed. |

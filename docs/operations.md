@@ -296,9 +296,10 @@ WARDBELL_MAINTENANCE=off
 ```
 
 Modes: `off` posts nothing; `shadow` (default) prints one JSON decision line per
-tick and also posts every non-ignore candidate; `active` is identical to shadow
-until a verifier exists, because the noop verifier fails open. There is no
-suppression in this phase. `WARDBELL_MAINTENANCE=on` sets the maintenance filter
+tick and also posts every non-ignore candidate. `active` is rejected at startup
+with a clear error until a real verifier exists, because the noop verifier fails
+open. There is no suppression in this phase; the service package has a single
+`activeModeEnabled` switch to flip when a real verifier is ready. `WARDBELL_MAINTENANCE=on` sets the maintenance filter
 for every tick; `off` is the default. Sleeping laptops are not inferred by the
 service yet.
 
@@ -326,10 +327,11 @@ alert is resolved after two consecutive ignore ticks. These durations are
 placeholders.
 
 Do not trust any threshold until Prometheus has at least 7 days of baseline
-data: the baseline queries use `quantile_over_time(0.5, ...[7d])` and
-`count_over_time(...[7d])`, and `baseline_windows` is a placeholder that assumes
-a 15 minute window. Before that, the baseline medians and fire counts are
-incomplete and scores are not meaningful.
+data: the baseline queries use `quantile_over_time(0.5, ...[7d:window])` and
+`count_over_time(...[7d:window])`, with the subquery step equal to the window.
+`baseline_windows` is computed as 7d / `WARDBELL_WINDOW` (2016 at 5m, 672 at
+15m, 336 at 30m), and the window must divide 7d. Before 7 days of data the
+baseline medians and fire counts are incomplete and scores are not meaningful.
 
 ## Troubleshooting
 
