@@ -34,9 +34,10 @@ type Bands struct {
 
 // Floor forces a band when one family exceeds XAbove.
 type Floor struct {
-	Family string  `json:"family"`
-	XAbove float64 `json:"x_above"`
-	Band   string  `json:"band"`
+	Family  string   `json:"family"`
+	XAbove  float64  `json:"x_above"`
+	Band    string   `json:"band"`
+	Signals []string `json:"floor_signals"`
 }
 
 // ConfidenceConfig holds placeholder confidence constants.
@@ -219,8 +220,30 @@ func (c Config) Validate() error {
 		default:
 			return fmt.Errorf("wardbell: floor band %q is not a known band", floor.Band)
 		}
-		if floor.Family == "isolation_breach" && floor.Band == BandSendDirect {
-			hasIsolationFloor = true
+		seenSignal := make(map[string]bool, len(floor.Signals))
+		for _, signal := range floor.Signals {
+			if seenSignal[signal] {
+				return fmt.Errorf("wardbell: duplicate floor signal %q for %q", signal, floor.Family)
+			}
+			seenSignal[signal] = true
+			found := false
+			for _, familySignal := range c.Families[floor.Family] {
+				if familySignal == signal {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("wardbell: floor signal %q is not in family %q", signal, floor.Family)
+			}
+		}
+		if floor.Family == "isolation_breach" {
+			if len(floor.Signals) != 0 {
+				return errors.New("wardbell: isolation_breach floor must apply to any signal")
+			}
+			if floor.Band == BandSendDirect {
+				hasIsolationFloor = true
+			}
 		}
 	}
 	if !hasIsolationFloor {

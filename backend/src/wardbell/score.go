@@ -34,12 +34,14 @@ func (c Config) Score(window Window) (Output, error) {
 		return Output{}, err
 	}
 
-	present := make(map[string]Signal, len(window.Signals))
+	counts := make(map[string]int, len(window.Signals))
+	values := make(map[string]Signal, len(window.Signals))
 	for _, signal := range window.Signals {
-		present[signal.ID] = signal
+		counts[signal.ID]++
+		values[signal.ID] = signal
 	}
 
-	filtered := make(map[string]bool, len(present))
+	filtered := make(map[string]bool, len(counts))
 	filters := make([]FilterApplication, 0, 2)
 
 	// Maintenance suppresses every family except isolation_breach, which is
@@ -53,7 +55,7 @@ func (c Config) Score(window Window) (Output, error) {
 			}
 			suppressed := make([]string, 0)
 			for _, id := range c.Families[family] {
-				if _, ok := present[id]; ok && !filtered[id] {
+				if counts[id] > 0 && !filtered[id] {
 					filtered[id] = true
 					suppressed = append(suppressed, id)
 				}
@@ -81,7 +83,7 @@ func (c Config) Score(window Window) (Output, error) {
 			}
 			suppressed := make([]string, 0)
 			for _, id := range c.Families[family] {
-				if _, ok := present[id]; ok && !filtered[id] {
+				if counts[id] > 0 && !filtered[id] {
 					filtered[id] = true
 					suppressed = append(suppressed, id)
 				}
@@ -103,17 +105,16 @@ func (c Config) Score(window Window) (Output, error) {
 		x := 0.0
 		scores := make([]SignalScore, 0, len(c.Families[family]))
 		for _, id := range c.Families[family] {
-			if filtered[id] {
+			if filtered[id] || counts[id] == 0 {
 				continue
 			}
-			signal, ok := present[id]
-			if !ok {
-				continue
-			}
+			signal := values[id]
 			idf := math.Log(1 + float64(signal.BaselineWindows)/(1+float64(signal.FiresInBaseline)))
 			intensity := clamp((signal.Value-signal.BaselineMedian)/c.Scales[id], 0, 1)
-			x += idf * intensity
-			scores = append(scores, SignalScore{ID: id, Idf: idf, Intensity: intensity})
+			for i := 0; i < counts[id]; i++ {
+				x += idf * intensity
+				scores = append(scores, SignalScore{ID: id, Idf: idf, Intensity: intensity})
+			}
 		}
 		saturation := 0.0
 		if x > 0 {
@@ -127,16 +128,29 @@ func (c Config) Score(window Window) (Output, error) {
 
 	band := BandIgnore
 	floorApplied := false
+FloorLoop:
 	for _, floor := range c.Floors {
 		for _, family := range families {
-			if family.ID == floor.Family && family.X > floor.XAbove {
+			if family.ID != floor.Family {
+				continue
+			}
+			floorX := family.X
+			if len(floor.Signals) > 0 {
+				floorX = 0
+				for _, scored := range family.Signals {
+					for _, id := range floor.Signals {
+						if scored.ID == id {
+							floorX += scored.Idf * scored.Intensity
+							break
+						}
+					}
+				}
+			}
+			if floorX > floor.XAbove {
 				band = floor.Band
 				floorApplied = true
-				break
+				break FloorLoop
 			}
-		}
-		if floorApplied {
-			break
 		}
 	}
 	if !floorApplied {
@@ -207,15 +221,10 @@ func validateWindow(c Config, window Window) error {
 			return fmt.Errorf("wardbell: peers_involved[%q] must be non-negative", family)
 		}
 	}
-	seen := make(map[string]bool, len(window.Signals))
 	for _, signal := range window.Signals {
 		if _, ok := c.Scales[signal.ID]; !ok {
 			return fmt.Errorf("wardbell: unknown signal %q", signal.ID)
 		}
-		if seen[signal.ID] {
-			return fmt.Errorf("wardbell: duplicate signal %q", signal.ID)
-		}
-		seen[signal.ID] = true
 		if !finiteNonNegative(signal.Value) {
 			return fmt.Errorf("wardbell: signal %q value must be finite and non-negative", signal.ID)
 		}
