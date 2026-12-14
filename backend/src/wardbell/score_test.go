@@ -194,7 +194,17 @@ func TestInvalidWindowRejected(t *testing.T) {
 		{name: "negative samples", mutate: func(w *Window) { w.Samples = -1 }},
 		{name: "negative peers", mutate: func(w *Window) { w.PeersInvolved["data_movement"] = -1 }},
 		{name: "unknown family in peers", mutate: func(w *Window) { w.PeersInvolved["bogus"] = 1 }},
-		{name: "negative sleeping laptops", mutate: func(w *Window) { w.Context.SleepingLaptops = -1 }},
+		{name: "negative sleeping laptop peers", mutate: func(w *Window) {
+			w.PeersInvolved["identity"] = 1
+			w.Context.SleepingLaptopPeersInvolved = map[string]int{"identity": -1}
+		}},
+		{name: "sleeping laptop peers above involved", mutate: func(w *Window) {
+			w.PeersInvolved["identity"] = 1
+			w.Context.SleepingLaptopPeersInvolved = map[string]int{"identity": 2}
+		}},
+		{name: "unknown family in sleeping laptop peers", mutate: func(w *Window) {
+			w.Context.SleepingLaptopPeersInvolved = map[string]int{"bogus": 1}
+		}},
 		{name: "hour out of range", mutate: func(w *Window) { w.Context.HourLocal = 24 }},
 		{name: "weekday out of range", mutate: func(w *Window) { w.Context.Weekday = 7 }},
 	}
@@ -320,7 +330,7 @@ func TestFilters(t *testing.T) {
 	t.Run("sleeping laptops excuse identity and availability", func(t *testing.T) {
 		window := goldenWindow(identity, availability)
 		window.PeersInvolved = map[string]int{"identity": 1, "availability": 1}
-		window.Context.SleepingLaptops = 1
+		window.Context.SleepingLaptopPeersInvolved = map[string]int{"identity": 1, "availability": 1}
 		output, err := Score(window)
 		if err != nil {
 			t.Fatalf("Score: %v", err)
@@ -336,7 +346,7 @@ func TestFilters(t *testing.T) {
 	t.Run("mixed family is not excused", func(t *testing.T) {
 		window := goldenWindow(identity, availability)
 		window.PeersInvolved = map[string]int{"identity": 1, "availability": 2}
-		window.Context.SleepingLaptops = 1
+		window.Context.SleepingLaptopPeersInvolved = map[string]int{"identity": 1, "availability": 1}
 		output, err := Score(window)
 		if err != nil {
 			t.Fatalf("Score: %v", err)
@@ -466,7 +476,7 @@ func TestRepeatedObservationSaturation(t *testing.T) {
 func TestSleepingLaptopFilterDoesNotExcuseMixedFamily(t *testing.T) {
 	window := goldenWindow(obs("endpoint_changes", 1.4766), obs("always_on_silent", 1))
 	window.PeersInvolved = map[string]int{"identity": 1, "availability": 2}
-	window.Context.SleepingLaptops = 1
+	window.Context.SleepingLaptopPeersInvolved = map[string]int{"identity": 1, "availability": 1}
 	output, err := Score(window)
 	if err != nil {
 		t.Fatalf("Score: %v", err)
@@ -481,5 +491,34 @@ func TestSleepingLaptopFilterDoesNotExcuseMixedFamily(t *testing.T) {
 		if family.ID == "availability" && len(family.Signals) == 0 {
 			t.Fatal("availability signals were filtered despite a mixed family")
 		}
+	}
+}
+
+func TestSleepingLaptopsElsewhereDoNotExcuseIdentity(t *testing.T) {
+	window := goldenWindow(obs("new_endpoint", 1), obs("always_on_silent", 1))
+	window.PeersInvolved = map[string]int{"identity": 1, "availability": 3}
+	window.Context.SleepingLaptopPeersInvolved = map[string]int{"identity": 0, "availability": 3}
+	output, err := Score(window)
+	if err != nil {
+		t.Fatalf("Score: %v", err)
+	}
+	if len(output.Filters) != 1 || output.Filters[0].ID != FilterSleepingLaptops {
+		t.Fatalf("filters = %+v, want sleeping_laptops for availability only", output.Filters)
+	}
+	if len(output.Filters[0].Families) != 1 || output.Filters[0].Families[0] != "availability" {
+		t.Fatalf("filtered families = %v, want availability only", output.Filters[0].Families)
+	}
+	for _, family := range output.Families {
+		if family.ID == "identity" {
+			if len(family.Signals) != 1 || family.X <= 0 {
+				t.Fatalf("identity must be scored when the one involved peer is not a sleeping laptop: %+v", family)
+			}
+		}
+		if family.ID == "availability" && len(family.Signals) != 0 {
+			t.Fatalf("availability should be excused when all three involved peers are sleeping laptops: %+v", family)
+		}
+	}
+	if output.Band == BandIgnore {
+		t.Fatalf("identity attack must not fall into ignore: %+v", output)
 	}
 }

@@ -112,7 +112,7 @@ func generateSyntheticTraces(seed int64) []Trace {
 			syntheticSignal("always_on_silent", 1, f),
 		},
 		map[string]int{"identity": 1, "availability": 1},
-		duration(), samples(), Context{HourLocal: hour(), Weekday: weekday(), SleepingLaptops: 1},
+		duration(), samples(), Context{HourLocal: hour(), Weekday: weekday(), SleepingLaptopPeersInvolved: map[string]int{"identity": 1, "availability": 1}},
 	))
 
 	f = factor()
