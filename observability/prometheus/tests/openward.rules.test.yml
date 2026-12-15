@@ -716,6 +716,30 @@ tests:
   - interval: 1m
     input_series:
       - series: 'openward_host_boot_time_seconds'
+        values: '1000 1000.5 999.5 1000 1000.5 999.5 1000 1000.5 999.5 1000 1000.5 999.5 1000 1000.5 999.5 1000'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OpenWardHostRebooted
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_host_boot_time_seconds'
+        values: '1000x3 1600x3'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: OpenWardHostRebooted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              signal: availability
+            exp_annotations:
+              summary: "Host boot time changed"
+              description: "The host boot time varied by more than the placeholder 5 second threshold within the placeholder 15 minute window, which indicates a host reboot or a clock change. Placeholder thresholds, calibrate from recorded traces in v0.8.0."
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_host_boot_time_seconds'
         values: '1000 1000 1000 2000 2000'
     alert_rule_test:
       - eval_time: 5m
@@ -726,7 +750,7 @@ tests:
               signal: availability
             exp_annotations:
               summary: "Host boot time changed"
-              description: "The host boot time changed within the placeholder 15 minute window, which indicates a host reboot or a clock change. Placeholder window, calibrate from recorded traces in v0.8.0."
+              description: "The host boot time varied by more than the placeholder 5 second threshold within the placeholder 15 minute window, which indicates a host reboot or a clock change. Placeholder thresholds, calibrate from recorded traces in v0.8.0."
 
   - interval: 1m
     input_series:

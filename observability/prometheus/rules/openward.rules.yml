@@ -221,14 +221,14 @@ groups:
           description: "A collector reports scrape success 0 for 5 minutes. The existing per-collector alerts may fire sooner. Placeholder duration, calibrate from recorded traces in v0.8.0."
 
       - alert: OpenWardHostRebooted
-        # placeholder, calibrate from recorded traces in v0.8.0
-        expr: changes(openward_host_boot_time_seconds[15m]) > 0
+        # placeholder threshold and window, calibrate from recorded traces in v0.8.0
+        expr: (max_over_time(openward_host_boot_time_seconds[15m]) - min_over_time(openward_host_boot_time_seconds[15m])) > 5
         labels:
           severity: warning
           signal: availability
         annotations:
           summary: "Host boot time changed"
-          description: "The host boot time changed within the placeholder 15 minute window, which indicates a host reboot or a clock change. Placeholder window, calibrate from recorded traces in v0.8.0."
+          description: "The host boot time varied by more than the placeholder 5 second threshold within the placeholder 15 minute window, which indicates a host reboot or a clock change. Placeholder thresholds, calibrate from recorded traces in v0.8.0."
 
   - name: wardbell
     rules:
