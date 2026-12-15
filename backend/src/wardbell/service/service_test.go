@@ -207,6 +207,12 @@ func (f *fakeAlertmanager) last(t *testing.T) postedAlert {
 	return f.alerts[len(f.alerts)-1]
 }
 
+func (f *fakeAlertmanager) all() []postedAlert {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]postedAlert(nil), f.alerts...)
+}
+
 func (f *fakeAlertmanager) setFail(value bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -678,7 +684,7 @@ func TestBaselineWindowsFromWindow(t *testing.T) {
 				c.Window = tc.window
 				c.Queries = *queryConfig
 			})
-			window, err := svc.collectWindow(context.Background())
+			window, _, err := svc.collectWindow(context.Background())
 			if err != nil {
 				t.Fatalf("collectWindow: %v", err)
 			}
@@ -702,7 +708,7 @@ func TestBaselineWindowsCappedByAvailableHistory(t *testing.T) {
 	prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
 	baseline := func() int {
 		t.Helper()
-		window, err := svc.collectWindow(context.Background())
+		window, _, err := svc.collectWindow(context.Background())
 		if err != nil {
 			t.Fatalf("collectWindow: %v", err)
 		}
@@ -813,15 +819,20 @@ func TestUncalibratedHistoryKeepsFloorSignals(t *testing.T) {
 		if decision.Band != wardbell.BandSendDirect || !decision.FloorApplied || !decision.Uncalibrated || !decision.Posted {
 			t.Fatalf("decision = %+v, want uncalibrated send_direct posted", decision)
 		}
-		alert := am.last(t)
+		alerts := am.all()
+		if len(alerts) != 2 {
+			t.Fatalf("alerts = %d, want history self-failure plus normal alert", len(alerts))
+		}
+		historyAlert := alerts[0]
+		if historyAlert.Labels["alertname"] != "WardbellSelfFailure" || historyAlert.Labels["severity"] != "warning" || historyAlert.Labels["family"] != "history" || historyAlert.Labels["band"] != "fail_open" {
+			t.Fatalf("history alert labels = %v", historyAlert.Labels)
+		}
+		alert := alerts[1]
 		if alert.Labels["alertname"] != "Wardbell" || alert.Labels["family"] != "isolation_breach" {
-			t.Fatalf("labels = %v, want normal Wardbell alert, not self-failure", alert.Labels)
+			t.Fatalf("labels = %v, want normal Wardbell alert last", alert.Labels)
 		}
 		if alert.Annotations["uncalibrated"] != "true" || !strings.Contains(alert.Annotations["summary"], "uncalibrated=true") {
 			t.Fatalf("annotations = %v", alert.Annotations)
-		}
-		if am.count() != 1 {
-			t.Fatalf("alerts = %d, want 1", am.count())
 		}
 	})
 
@@ -881,7 +892,7 @@ func TestHistorySelectorIgnoresUnrelatedTarget(t *testing.T) {
 	amServer, _ := newFakeAlertmanager(t)
 	clock := &testClock{now: time.Unix(1700000000, 0)}
 	svc := newTestService(t, promServer.URL, amServer.URL, clock, nil)
-	window, err := svc.collectWindow(context.Background())
+	window, _, err := svc.collectWindow(context.Background())
 	if err != nil {
 		t.Fatalf("collectWindow: %v", err)
 	}
@@ -1041,4 +1052,107 @@ func TestOnceUncalibratedIncludesFloorAndSignalDetails(t *testing.T) {
 	if am.count() != 0 {
 		t.Fatalf("once posted %d alerts", am.count())
 	}
+}
+
+func TestHistoryFailureAlertErrorRecoveryAndZero(t *testing.T) {
+	t.Run("error posts alert, dedups, recovery resolves", func(t *testing.T) {
+		svc, prom, am, queries, clock := newFixtures(t)
+		prom.failHistory(queries)
+		first, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("Tick error: %v", err)
+		}
+		if !first.HistoryFailure {
+			t.Fatalf("decision = %+v, want history_failure true", first)
+		}
+		if am.count() != 1 {
+			t.Fatalf("alerts = %d, want 1 history failure alert", am.count())
+		}
+		alert := am.last(t)
+		if alert.Labels["alertname"] != "WardbellSelfFailure" || alert.Labels["severity"] != "warning" || alert.Labels["family"] != "history" || alert.Labels["band"] != "fail_open" || len(alert.Labels) != 4 {
+			t.Fatalf("history alert labels = %v, want closed warning self-failure set", alert.Labels)
+		}
+		if alert.Annotations["fail_open"] != "1" || alert.Annotations["history_failure"] != "1" {
+			t.Fatalf("history alert annotations = %v", alert.Annotations)
+		}
+
+		second, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("second Tick: %v", err)
+		}
+		if am.count() != 1 || !second.HistoryFailure {
+			t.Fatalf("alerts = %d after dedup tick, want 1; history_failure=%v", am.count(), second.HistoryFailure)
+		}
+
+		clock.Advance(11 * time.Minute)
+		if _, err := svc.Tick(context.Background()); err != nil {
+			t.Fatalf("repost Tick: %v", err)
+		}
+		if am.count() != 2 {
+			t.Fatalf("alerts = %d after dedup window, want 2", am.count())
+		}
+
+		prom.mu.Lock()
+		prom.failQuery = ""
+		prom.mu.Unlock()
+		clock.Advance(time.Minute)
+		recovered, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("recovery Tick: %v", err)
+		}
+		if recovered.HistoryFailure {
+			t.Fatalf("recovery decision = %+v, want history_failure false", recovered)
+		}
+		if am.count() != 3 {
+			t.Fatalf("alerts = %d after recovery, want 3 with resolved alert", am.count())
+		}
+		resolved := am.last(t)
+		if resolved.EndsAt == "" {
+			t.Fatalf("resolved alert has no endsAt: %+v", resolved)
+		}
+		if resolved.Labels["alertname"] != "WardbellSelfFailure" || resolved.Labels["family"] != "history" || resolved.Labels["severity"] != "warning" || resolved.Labels["band"] != "fail_open" {
+			t.Fatalf("resolved labels = %v, want history self-failure labels", resolved.Labels)
+		}
+
+		if _, err := svc.Tick(context.Background()); err != nil {
+			t.Fatalf("post-recovery Tick: %v", err)
+		}
+		if am.count() != 3 {
+			t.Fatalf("alerts = %d after recovery, want no extra alert", am.count())
+		}
+	})
+
+	t.Run("zero history posts no alert", func(t *testing.T) {
+		svc, prom, am, queries, _ := newFixtures(t)
+		prom.setHistory(queries, "0")
+		decision, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if !decision.Uncalibrated || decision.HistoryFailure {
+			t.Fatalf("decision = %+v, want uncalibrated without history failure", decision)
+		}
+		if am.count() != 0 {
+			t.Fatalf("zero history alerts = %d, want 0", am.count())
+		}
+	})
+
+	t.Run("zero history with mirror posts only the normal alert", func(t *testing.T) {
+		svc, prom, am, queries, _ := newFixtures(t)
+		prom.setHistory(queries, "0")
+		prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+		decision, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if decision.Band != wardbell.BandSendDirect || !decision.Posted || !decision.Uncalibrated || decision.HistoryFailure {
+			t.Fatalf("decision = %+v, want uncalibrated send_direct without history failure", decision)
+		}
+		if am.count() != 1 {
+			t.Fatalf("alerts = %d, want only the normal Wardbell alert", am.count())
+		}
+		if alert := am.last(t); alert.Labels["alertname"] != "Wardbell" {
+			t.Fatalf("alert labels = %v, want normal Wardbell alert", alert.Labels)
+		}
+	})
 }
