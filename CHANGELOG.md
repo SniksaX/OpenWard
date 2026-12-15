@@ -18,6 +18,10 @@ All notable changes to OpenWard are documented in this file.
 - Uncalibrated history fallback: when available baseline windows are 0 or the history query fails or returns no data, floor signals use the placeholder `idf_floor_uncalibrated` (1.0) so isolation breaches and floor signals still send, and the output, alert annotation and summary carry `uncalibrated`; other families stay at 0 and ignore.
 - Job-scoped baseline history query with validated placeholder `history_job` (`openward`), rendered with quoting so unrelated scrape targets cannot shrink N and no environment value is injected into PromQL.
 - `WARDBELL_MAINTENANCE_UNTIL` (RFC3339, empty means off) replaces the on/off maintenance flag; maintenance applies only while the clock is before the end time, and invalid or past values mean off. The self-failure alert is never suppressed by maintenance.
+- Host boot time is read from the integer `btime` line of `/proc/stat` instead of `now - uptime`; a missing or malformed `btime` fails the host scrape and omits the metric. `OpenWardHostRebooted` compares the maximum and minimum boot time over 15 minutes against a placeholder 5 second threshold.
+- `openward_peer_always_on` is 1 only for peers in `hidden_server` or `shared_server` zones or with device type `server`; desktop, mobile, laptop, admin workstations and unknown are not always on.
+- `wardbell once` dry-run JSON includes contributing families (id, x, score) and signals (id, value, baseline_median, idf, intensity), `floor_family` and `uncalibrated`.
+- A baseline history read error posts a deduplicated warning `WardbellSelfFailure` alert (`family=history`, `band=fail_open`) that resolves when the history query succeeds again; zero or empty history (N=0) posts no history alert.
 
 ### Changed
 

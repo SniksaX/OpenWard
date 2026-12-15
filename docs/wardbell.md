@@ -74,9 +74,11 @@ future trace input, as noted.
 | `availability` | `wireguard_scrape_failure`, `firewall_scrape_failure`, `always_on_silent`, `service_down`, `config_sync_failure`, `peer_db_kernel_mismatch` | `openward_wireguard_scrape_success`, `openward_firewall_scrape_success`, `openward_peer_always_on` with handshake age, `openward_service_up`, `openward_wg_config_sync_success`, `openward_wg_peers_db_active` and `openward_wg_peers_kernel` | Tunnel, service or configuration failure. |
 | `host_stress` | `memory_available_low`, `load_high`, `disk_used_high`, `conntrack_high`, `fds_high` | the `openward_host_*` metrics | Host resource pressure as context. |
 
-Always-on mapping: `desktop` is treated as always on (an assumption to review),
-`mobile` and unknown device types are not. The mapping lives in one function in
-`backend/src/metrics` and is exposed as `openward_peer_always_on{peer,zone}`.
+Always-on mapping: a peer is always on only when its zone is `hidden_server` or
+`shared_server`, or its device type is `server`. Desktop, mobile, laptop, admin
+workstations and unknown device types are not always on. The mapping lives in
+one function in `backend/src/metrics` and is exposed as
+`openward_peer_always_on{peer,zone}`.
 
 Supporting counters, not yet mapped to a family: `openward_api_requests_denied_total{reason}`
 with the closed reasons `admin_ip`, `unauthorized`, `forbidden`, `metrics_token`,
@@ -160,9 +162,13 @@ saturation, so repeated observations approach the family weight but never reach
 it. Input order does not matter: within a signal ID observations are ordered by
 `Value`, then `BaselineMedian`, then `FiresInBaseline`, then `BaselineWindows`,
 all ascending, which is the tie-break for the output signal list. Output is
-deterministic JSON: score, confidence, band, floor_applied, families (each with
-id, x, score and per-signal id, idf, intensity in signal-ID order then the
-observation order above) and the applied filters. There are no maps in the
+deterministic JSON: score, confidence, uncalibrated, band, floor_applied,
+floor_family when a floor fired, families (each with id, x, score and per-signal
+id, idf, intensity in signal-ID order then the observation order above) and the
+applied filters. The `wardbell once` dry-run JSON additionally lists the
+contributing families (id, x, score) and their contributing signals (id, value,
+baseline_median, idf, intensity), plus `floor_family` and `uncalibrated`; it
+contains IDs and numbers only, never peer names or IPs. There are no maps in the
 output, so the same input gives byte-identical JSON.
 
 The baseline window count `N` is computed from the service window as
@@ -191,6 +197,15 @@ in the output, the alert annotation and the deterministic summary. This keeps
 zero or unavailable history from silencing the floor signals while keeping other
 families quiet.
 
+A history query error (as opposed to a zero or empty result, `N = 0`) also posts
+a placeholder warning self-failure alert: labels `alertname=WardbellSelfFailure`,
+`severity=warning`, `family=history`, `band=fail_open`; annotations
+`fail_open=1`, `history_failure=1` and a fixed summary. It uses the same 10
+minute placeholder dedup as the other self-failure alert and is resolved when
+the history query succeeds again. A successful history query with `N = 0` posts
+no alert. History read errors still leave the scoring path in the uncalibrated
+state above so floor signals are not silenced.
+
 Placeholder constants, all in `backend/src/wardbell/config.json` unless noted:
 family weights (35/20/20/10/10/5), per-signal scales, `saturation_k` 1.2, bands
 15 and 40, both floors, `idf_floor_uncalibrated` 1.0, and confidence constants
@@ -198,8 +213,9 @@ family weights (35/20/20/10/10/5), per-signal scales, `saturation_k` 1.2, bands
 PromQL, firing thresholds, the 7d baseline span, the `history_job` placeholder
 (`openward`) and the history query. Alert thresholds in
 `observability/prometheus/rules/openward.rules.yml` are placeholders too. The
-always-on mapping (desktop on, mobile and unknown off) is a placeholder
-assumption. Synthetic trace labels are constructed, not measured.
+always-on mapping (only `hidden_server`/`shared_server` zones or `server`
+devices are on; desktop, mobile, laptop, admin workstations and unknown are not)
+is a placeholder assumption. Synthetic trace labels are constructed, not measured.
 
 ## 6. AI verifier
 

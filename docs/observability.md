@@ -264,12 +264,12 @@ default `/`); NIC interfaces are `wg0` and `WG_EGRESS_IFACE` (default `ens3`).
 | `openward_host_load1`, `openward_host_load5`, `openward_host_load15` | Load average context. |
 | `openward_host_cpu_seconds_total{mode}` | CPU time for `user`, `system`, `iowait`, `idle` and `steal`; use rates. |
 | `openward_host_disk_used_ratio{mount}`, `openward_host_inodes_used_ratio{mount}` | Disk and inode pressure on the allowlisted mounts. |
-| `openward_host_uptime_seconds`, `openward_host_boot_time_seconds` | Uptime and reboot detection. |
+| `openward_host_uptime_seconds`, `openward_host_boot_time_seconds` | Uptime, and the integer `btime` from `/proc/stat` as the boot time. `openward_host_boot_time_seconds` is omitted and the host scrape success gauge is 0 when `btime` is missing or malformed. |
 | `openward_host_conntrack_entries`, `openward_host_conntrack_max` | Conntrack table pressure; omitted when the conntrack files are absent. |
 | `openward_host_fds_allocated`, `openward_host_fds_max` | File descriptor pressure. |
 | `openward_host_nic_receive_bytes_total`, `openward_host_nic_transmit_bytes_total`, `openward_host_nic_receive_errors_total`, `openward_host_nic_transmit_errors_total`, `openward_host_nic_receive_dropped_total`, `openward_host_nic_transmit_dropped_total` | NIC counters for `wg0` and the egress interface. |
 | `openward_service_up{unit}` | 1 when an allowlisted unit (`openward`, `wg-quick@wg0`, `nginx`) is active, else 0. |
-| `openward_peer_always_on{peer,zone}` | 1 for server and desktop devices, 0 for mobile and unknown device types. |
+| `openward_peer_always_on{peer,zone}` | 1 when the zone is `hidden_server` or `shared_server`, or the device type is `server`; 0 for desktop, mobile, laptop, admin workstations and unknown values. |
 | `openward_peer_age_seconds{peer,zone}` | Seconds since the peer was created; omitted when `created_at` is missing or unparsable. |
 | `openward_api_requests_denied_total{reason}`, `openward_login_failures_total` | API denials by closed reason (`admin_ip`, `unauthorized`, `forbidden`, `metrics_token`) and failed logins; no username or IP label. |
 | `openward_peer_endpoint_info{peer,zone,endpoint}` | Current endpoint, value 1; omitted when the endpoint is empty. |
