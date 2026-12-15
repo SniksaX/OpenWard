@@ -189,7 +189,22 @@ else
   check "grafana datasource API failed"
 fi
 
-if dashboard="$(grafana_auth /api/dashboards/uid/openward 2>/dev/null)"; then
+dashboard=""
+dashboard_status=""
+dashboard_body=""
+dashboard_body_file="$temporary/dashboard.json"
+dashboard_deadline=$((SECONDS + 30))
+while ((SECONDS < dashboard_deadline)); do
+  dashboard_status="$(printf 'user = "admin:%s"\n' "$(cat "$temporary/grafana_admin_password")" \
+    | curl -sS -K - --max-time 5 -o "$dashboard_body_file" -w '%{http_code}' \
+      http://127.0.0.1:3000/api/dashboards/uid/openward 2>/dev/null || true)"
+  if [[ "$dashboard_status" == "200" ]]; then
+    dashboard="$(cat "$dashboard_body_file")"
+    break
+  fi
+  sleep 1
+done
+if [[ "$dashboard_status" == "200" ]]; then
   dashboard_uid="$(printf '%s' "$dashboard" | python3 -c 'import json, sys; print(json.load(sys.stdin)["dashboard"]["uid"])' 2>/dev/null || true)"
   if [[ "$dashboard_uid" == "openward" ]]; then
     pass "grafana OpenWard dashboard is provisioned"
@@ -197,7 +212,8 @@ if dashboard="$(grafana_auth /api/dashboards/uid/openward 2>/dev/null)"; then
     check "grafana OpenWard dashboard UID is ${dashboard_uid:-missing}"
   fi
 else
-  check "grafana dashboard API failed"
+  dashboard_body="$(cat "$dashboard_body_file" 2>/dev/null || true)"
+  check "grafana dashboard API failed: HTTP ${dashboard_status:-000}: ${dashboard_body}"
 fi
 
 if ((problems != 0)); then
