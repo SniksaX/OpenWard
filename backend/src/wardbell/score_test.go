@@ -796,3 +796,26 @@ func TestUncalibratedFloorSignals(t *testing.T) {
 		}
 	})
 }
+
+func TestFloorFamily(t *testing.T) {
+	tests := []struct {
+		name   string
+		window Window
+		want   string
+	}{
+		{name: "isolation", window: goldenWindow(obs("mirror_drop_server_to_admin", 5)), want: "isolation_breach"},
+		{name: "availability", window: goldenWindow(obs("service_down", 1)), want: "availability"},
+		{name: "none", window: goldenWindow(obs("lateral_drop_guest_to_all", 6.2972)), want: ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			output, err := Score(tc.window)
+			if err != nil {
+				t.Fatalf("Score: %v", err)
+			}
+			if output.FloorFamily != tc.want {
+				t.Fatalf("floor family = %q, want %q", output.FloorFamily, tc.want)
+			}
+		})
+	}
+}

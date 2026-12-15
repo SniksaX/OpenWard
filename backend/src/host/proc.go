@@ -34,7 +34,8 @@ type ProcOptions struct {
 	ProcRoot string
 	// Interfaces defaults to wg0 and the WireGuard egress interface.
 	Interfaces []string
-	// Now defaults to time.Now.
+	// Now is retained for compatibility. Boot time is read from the integer
+	// btime line of /proc/stat and is never derived from now minus uptime.
 	Now func() time.Time
 }
 
@@ -250,11 +251,20 @@ func (c *ProcCollector) Collect(ch chan<- prometheus.Metric) {
 
 	if data, err := c.read("stat"); err != nil {
 		success = 0
-	} else if cpu, err := parseCPUStat(data); err != nil {
-		success = 0
 	} else {
-		for _, mode := range cpuModes {
-			ch <- prometheus.MustNewConstMetric(c.cpuSeconds, prometheus.CounterValue, cpu[mode], mode)
+		if cpu, err := parseCPUStat(data); err != nil {
+			success = 0
+		} else {
+			for _, mode := range cpuModes {
+				ch <- prometheus.MustNewConstMetric(c.cpuSeconds, prometheus.CounterValue, cpu[mode], mode)
+			}
+		}
+		if boot, err := parseBootTime(data); err != nil {
+			// No fallback to now minus uptime: a missing or malformed btime
+			// fails the scrape and omits the boot time metric.
+			success = 0
+		} else {
+			ch <- prometheus.MustNewConstMetric(c.bootTime, prometheus.GaugeValue, float64(boot))
 		}
 	}
 
@@ -264,11 +274,6 @@ func (c *ProcCollector) Collect(ch chan<- prometheus.Metric) {
 		success = 0
 	} else {
 		ch <- prometheus.MustNewConstMetric(c.uptime, prometheus.GaugeValue, uptime)
-		boot := float64(c.now().Unix()) - uptime
-		if boot < 0 {
-			boot = 0
-		}
-		ch <- prometheus.MustNewConstMetric(c.bootTime, prometheus.GaugeValue, boot)
 	}
 
 	if data, err := c.read("sys/fs/file-nr"); err != nil {
@@ -449,6 +454,29 @@ func parseCPUStat(data []byte) (map[string]float64, error) {
 		}, nil
 	}
 	return nil, errors.New("stat: cpu line missing")
+}
+
+// parseBootTime reads the integer btime line of /proc/stat. A missing,
+// malformed or non-positive value is an error.
+func parseBootTime(data []byte) (int64, error) {
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || fields[0] != "btime" {
+			continue
+		}
+		if len(fields) != 2 {
+			return 0, errors.New("stat: btime line is malformed")
+		}
+		value, err := strconv.ParseInt(fields[1], 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("stat: btime: %w", err)
+		}
+		if value <= 0 {
+			return 0, errors.New("stat: btime must be positive")
+		}
+		return value, nil
+	}
+	return 0, errors.New("stat: btime line missing")
 }
 
 func parseUptime(data []byte) (float64, error) {

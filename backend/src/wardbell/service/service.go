@@ -235,8 +235,11 @@ type Decision struct {
 	Band            string                   `json:"band"`
 	Score           float64                  `json:"score"`
 	Confidence      float64                  `json:"confidence"`
-	Uncalibrated    bool                     `json:"uncalibrated,omitempty"`
+	Uncalibrated    bool                     `json:"uncalibrated"`
 	FloorApplied    bool                     `json:"floor_applied"`
+	FloorFamily     string                   `json:"floor_family,omitempty"`
+	Families        []DryRunFamily           `json:"families,omitempty"`
+	HistoryFailure  bool                     `json:"history_failure,omitempty"`
 	TopFamily       string                   `json:"top_family"`
 	Action          string                   `json:"action"`
 	Verifier        *wardbell.VerifierOutput `json:"verifier,omitempty"`
@@ -246,6 +249,24 @@ type Decision struct {
 	Deduplicated    bool                     `json:"deduplicated,omitempty"`
 	Resolved        bool                     `json:"resolved,omitempty"`
 	PostFailure     bool                     `json:"post_failure,omitempty"`
+}
+
+// DryRunFamily is one contributing family in the JSON printed by "once".
+type DryRunFamily struct {
+	ID      string         `json:"id"`
+	X       float64        `json:"x"`
+	Score   float64        `json:"score"`
+	Signals []DryRunSignal `json:"signals"`
+}
+
+// DryRunSignal is one contributing signal observation in the JSON printed by
+// "once". It carries only IDs and numbers, never a peer name or IP.
+type DryRunSignal struct {
+	ID             string  `json:"id"`
+	Value          float64 `json:"value"`
+	BaselineMedian float64 `json:"baseline_median"`
+	Idf            float64 `json:"idf"`
+	Intensity      float64 `json:"intensity"`
 }
 
 // Service is one Wardbell gate instance.
@@ -260,6 +281,7 @@ type Service struct {
 
 type alertState struct {
 	active       *activeAlert
+	history      *activeAlert
 	ignoreStreak int
 }
 
@@ -332,6 +354,9 @@ func (s *Service) Once(ctx context.Context) (Decision, error) {
 	decision.Confidence = ev.output.Confidence
 	decision.Uncalibrated = ev.output.Uncalibrated
 	decision.FloorApplied = ev.output.FloorApplied
+	decision.FloorFamily = ev.output.FloorFamily
+	decision.Families = contributingFamilies(ev.window, ev.output)
+	decision.HistoryFailure = ev.historyFailure
 	decision.TopFamily = topFamily(ev.output)
 	switch decision.Band {
 	case wardbell.BandIgnore:
@@ -376,7 +401,13 @@ func (s *Service) Tick(ctx context.Context) (Decision, error) {
 	decision.Confidence = ev.output.Confidence
 	decision.Uncalibrated = ev.output.Uncalibrated
 	decision.FloorApplied = ev.output.FloorApplied
+	decision.HistoryFailure = ev.historyFailure
 	decision.TopFamily = topFamily(ev.output)
+
+	// A history read error posts its own warning self-failure alert with the
+	// same dedup and resolve behaviour; it is posted before any scoring alert.
+	// A zero or empty history (N = 0) is not an error and posts nothing.
+	s.handleHistoryAlert(ctx, now, ev.historyFailure)
 
 	if decision.Band == wardbell.BandIgnore {
 		decision.Action = "ignore"
@@ -438,13 +469,14 @@ func (s *Service) Serve(ctx context.Context, out io.Writer) error {
 }
 
 type evaluation struct {
-	window      wardbell.Window
-	output      wardbell.Output
-	selfFailure bool
+	window         wardbell.Window
+	output         wardbell.Output
+	selfFailure    bool
+	historyFailure bool
 }
 
 func (s *Service) evaluate(ctx context.Context) evaluation {
-	window, err := s.collectWindow(ctx)
+	window, historyFailure, err := s.collectWindow(ctx)
 	if err != nil {
 		return evaluation{selfFailure: true}
 	}
@@ -452,33 +484,36 @@ func (s *Service) evaluate(ctx context.Context) evaluation {
 	if err != nil {
 		return evaluation{selfFailure: true}
 	}
-	return evaluation{window: window, output: output}
+	return evaluation{window: window, output: output, historyFailure: historyFailure}
 }
 
-func (s *Service) collectWindow(ctx context.Context) (wardbell.Window, error) {
+func (s *Service) collectWindow(ctx context.Context) (wardbell.Window, bool, error) {
 	cfg, err := wardbell.DefaultConfig()
 	if err != nil {
-		return wardbell.Window{}, err
+		return wardbell.Window{}, false, err
 	}
 	windows, err := baselineWindows(s.cfg.Window)
 	if err != nil {
-		return wardbell.Window{}, err
+		return wardbell.Window{}, false, err
 	}
 	token, err := windowToken(s.cfg.Window)
 	if err != nil {
-		return wardbell.Window{}, err
+		return wardbell.Window{}, false, err
 	}
 	// History is a calibration aid, not a hard dependency. If the history
 	// query fails or returns nothing, use zero available windows so floor
 	// signals fall back to the uncalibrated idf floor instead of silencing.
 	// The history query is scoped to the validated OpenWard job label and the
 	// job comes only from the embedded query config, never from the environment.
+	historyFailure := false
 	available := 0
 	historyExpression := wardbell.RenderHistoryQuery(s.queries.History, token, s.queries.HistoryJob)
-	if historyValue, historyErr := s.queryExpression(ctx, historyExpression); historyErr == nil {
-		if count, err := availableWindows(historyValue); err == nil {
-			available = count
-		}
+	if historyValue, historyErr := s.queryExpression(ctx, historyExpression); historyErr != nil {
+		historyFailure = true
+	} else if count, err := availableWindows(historyValue); err != nil {
+		historyFailure = true
+	} else {
+		available = count
 	}
 	if available < windows {
 		windows = available
@@ -489,20 +524,20 @@ func (s *Service) collectWindow(ctx context.Context) (wardbell.Window, error) {
 		queries := s.queries.Families[family]
 		peersValue, err := s.query(ctx, queries.PeersInvolved)
 		if err != nil {
-			return wardbell.Window{}, fmt.Errorf("family %q peers: %w", family, err)
+			return wardbell.Window{}, false, fmt.Errorf("family %q peers: %w", family, err)
 		}
 		peers, err := wholeNumber(peersValue)
 		if err != nil {
-			return wardbell.Window{}, fmt.Errorf("family %q peers: %w", family, err)
+			return wardbell.Window{}, false, fmt.Errorf("family %q peers: %w", family, err)
 		}
 		peersInvolved[family] = peers
 		sampleValue, err := s.query(ctx, queries.Samples)
 		if err != nil {
-			return wardbell.Window{}, fmt.Errorf("family %q samples: %w", family, err)
+			return wardbell.Window{}, false, fmt.Errorf("family %q samples: %w", family, err)
 		}
 		sampleCount, err := wholeNumber(sampleValue)
 		if err != nil {
-			return wardbell.Window{}, fmt.Errorf("family %q samples: %w", family, err)
+			return wardbell.Window{}, false, fmt.Errorf("family %q samples: %w", family, err)
 		}
 		if sampleCount > samples {
 			samples = sampleCount
@@ -515,22 +550,22 @@ func (s *Service) collectWindow(ctx context.Context) (wardbell.Window, error) {
 			queries := s.queries.Signals[id]
 			value, err := s.query(ctx, queries.Value)
 			if err != nil {
-				return wardbell.Window{}, fmt.Errorf("signal %q value: %w", id, err)
+				return wardbell.Window{}, false, fmt.Errorf("signal %q value: %w", id, err)
 			}
 			baseline, err := s.query(ctx, queries.BaselineMedian)
 			if err != nil {
-				return wardbell.Window{}, fmt.Errorf("signal %q baseline_median: %w", id, err)
+				return wardbell.Window{}, false, fmt.Errorf("signal %q baseline_median: %w", id, err)
 			}
 			firesValue, err := s.query(ctx, queries.FiresInBaseline)
 			if err != nil {
-				return wardbell.Window{}, fmt.Errorf("signal %q fires_in_baseline: %w", id, err)
+				return wardbell.Window{}, false, fmt.Errorf("signal %q fires_in_baseline: %w", id, err)
 			}
 			fires, err := wholeNumber(firesValue)
 			if err != nil {
-				return wardbell.Window{}, fmt.Errorf("signal %q fires_in_baseline: %w", id, err)
+				return wardbell.Window{}, false, fmt.Errorf("signal %q fires_in_baseline: %w", id, err)
 			}
 			if fires > windows {
-				return wardbell.Window{}, fmt.Errorf("signal %q fires %d exceeds baseline_windows %d", id, fires, windows)
+				return wardbell.Window{}, false, fmt.Errorf("signal %q fires %d exceeds baseline_windows %d", id, fires, windows)
 			}
 			signals = append(signals, wardbell.Signal{
 				ID:              id,
@@ -557,7 +592,7 @@ func (s *Service) collectWindow(ctx context.Context) (wardbell.Window, error) {
 			HourLocal:                   now.Hour(),
 			Weekday:                     int(now.Weekday()),
 		},
-	}, nil
+	}, historyFailure, nil
 }
 
 // maintenanceActive reports whether now is strictly before MaintenanceUntil.
@@ -705,15 +740,45 @@ func (s *Service) postAlert(ctx context.Context, labels, annotations map[string]
 }
 
 func (s *Service) postOrDedup(ctx context.Context, now time.Time, key string, labels, annotations map[string]string) (posted, deduplicated, postFailure bool) {
-	if s.state.active != nil && s.state.active.key == key && now.Sub(s.state.active.lastPost) < PlaceholderDedupWindow {
+	return s.postOrDedupSlot(ctx, now, key, labels, annotations, &s.state.active)
+}
+
+func (s *Service) postOrDedupSlot(ctx context.Context, now time.Time, key string, labels, annotations map[string]string, slot **activeAlert) (posted, deduplicated, postFailure bool) {
+	if *slot != nil && (*slot).key == key && now.Sub((*slot).lastPost) < PlaceholderDedupWindow {
 		return false, true, false
 	}
 	if err := s.postAlert(ctx, labels, annotations, nil); err != nil {
 		return false, false, true
 	}
-	s.state.active = &activeAlert{key: key, labels: labels, annotations: annotations, lastPost: now}
-	s.state.ignoreStreak = 0
+	*slot = &activeAlert{key: key, labels: labels, annotations: annotations, lastPost: now}
+	if slot == &s.state.active {
+		s.state.ignoreStreak = 0
+	}
 	return true, false, false
+}
+
+// handleHistoryAlert posts a warning self-failure alert while the baseline
+// history query fails, deduplicated over the same placeholder window as the
+// other self-failure alert. When the history query succeeds again the alert is
+// resolved with endsAt; a successful query with N = 0 is not a failure.
+func (s *Service) handleHistoryAlert(ctx context.Context, now time.Time, historyFailed bool) {
+	if s.cfg.Mode == ModeOff {
+		s.state.history = nil
+		return
+	}
+	if historyFailed {
+		labels, annotations := historyFailureAlert()
+		_, _, _ = s.postOrDedupSlot(ctx, now, "history_failure", labels, annotations, &s.state.history)
+		return
+	}
+	if s.state.history == nil {
+		return
+	}
+	endsAt := now
+	if err := s.postAlert(ctx, s.state.history.labels, s.state.history.annotations, &endsAt); err != nil {
+		return
+	}
+	s.state.history = nil
 }
 
 func (s *Service) resolveIfNeeded(ctx context.Context, now time.Time, decision *Decision) {
@@ -746,6 +811,46 @@ func (s *Service) runVerifier(ctx context.Context, ev evaluation) (string, *ward
 	}
 	decision := decider.Decide(raw, err, timedOut)
 	return string(decision.Action), decision.Verdict, decision.Failure
+}
+
+// contributingFamilies lists the families and observations that actually
+// contributed to the score: families with x > 0 and signals with a positive
+// idf * intensity. Raw observations are paired with scored signals in the
+// scorer's deterministic order.
+func contributingFamilies(window wardbell.Window, output wardbell.Output) []DryRunFamily {
+	observations := wardbell.SortedObservations(window)
+	families := make([]DryRunFamily, 0, len(output.Families))
+	for _, family := range output.Families {
+		if family.X <= 0 {
+			continue
+		}
+		entry := DryRunFamily{ID: family.ID, X: family.X, Score: family.Score}
+		index := make(map[string]int, len(family.Signals))
+		for _, scored := range family.Signals {
+			raws := observations[scored.ID]
+			position := index[scored.ID]
+			raw := wardbell.Signal{}
+			if position < len(raws) {
+				raw = raws[position]
+				index[scored.ID] = position + 1
+			}
+			if scored.Idf*scored.Intensity <= 0 {
+				continue
+			}
+			entry.Signals = append(entry.Signals, DryRunSignal{
+				ID:             scored.ID,
+				Value:          raw.Value,
+				BaselineMedian: raw.BaselineMedian,
+				Idf:            scored.Idf,
+				Intensity:      scored.Intensity,
+			})
+		}
+		if len(entry.Signals) == 0 {
+			continue
+		}
+		families = append(families, entry)
+	}
+	return families
 }
 
 func topFamily(output wardbell.Output) string {
@@ -808,6 +913,21 @@ func normalAlert(window wardbell.Window, output wardbell.Output) (map[string]str
 		"families":     topFamilyScores(output, PlaceholderTopFamilies),
 		"peers":        peerRefs(window),
 		"summary":      wardbell.SummaryFromScore(window, output),
+	}
+	return labels, annotations
+}
+
+func historyFailureAlert() (map[string]string, map[string]string) {
+	labels := map[string]string{
+		"alertname": "WardbellSelfFailure",
+		"severity":  "warning",
+		"family":    "history",
+		"band":      "fail_open",
+	}
+	annotations := map[string]string{
+		"fail_open":       "1",
+		"history_failure": "1",
+		"summary":         "wardbell history failure; fail_open=1",
 	}
 	return labels, annotations
 }

@@ -322,7 +322,10 @@ sudo -u wardbell sh -c 'set -a; . /etc/wardbell/wardbell.env; set +a; /usr/local
 
 Check the printed JSON: `band` is `ignore`, `grey` or `send_direct` (or
 `self_failure` when Prometheus could not be read), `posted` is absent or false,
-and `action` is `ignore`, `notify` or `none`. If Prometheus is down, `once`
+and `action` is `ignore`, `notify` or `none`. `once` also prints `uncalibrated`
+and, when a floor fired, `floor_family`, plus the contributing `families`
+(id, x, score) and their `signals` (id, value, baseline_median, idf, intensity).
+These are IDs and numbers only, with no peer names or IPs. If Prometheus is down, `once`
 prints a `self_failure` decision and posts nothing. Then start the service and
 enable it, and switch `WARDBELL_MODE` by editing the env file and restarting.
 In shadow mode the alert posted to Alertmanager has labels
@@ -330,7 +333,12 @@ In shadow mode the alert posted to Alertmanager has labels
 confidence, `uncalibrated`, top family scores, per-window peer refs (`p1..pn`)
 and the deterministic template summary (which also states `uncalibrated`). Prometheus or Alertmanager failures fail open:
 Prometheus read failures post a `WardbellSelfFailure` alert with
-`band=fail_open`, and Alertmanager post failures are retried on the next tick.
+`band=fail_open`; a baseline history read error posts a warning
+`WardbellSelfFailure` alert with `family=history`, `band=fail_open` and
+annotations `fail_open=1`, `history_failure=1`, deduplicated on the same 10
+minute placeholder and resolved when the history query succeeds again (a
+successful history query with N=0 posts no alert); Alertmanager post failures
+are retried on the next tick.
 A repeated band and top family is not re-posted within 10 minutes, and an active
 alert is resolved after two consecutive ignore ticks. These durations are
 placeholders.

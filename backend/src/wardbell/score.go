@@ -39,15 +39,7 @@ func (c Config) Score(window Window) (Output, error) {
 	// FiresInBaseline and BaselineWindows. Observations of one signal ID are
 	// sorted by signalObservationLess so the output does not depend on input
 	// order; they are summed per observation.
-	observations := make(map[string][]Signal, len(window.Signals))
-	for _, signal := range window.Signals {
-		observations[signal.ID] = append(observations[signal.ID], signal)
-	}
-	for id := range observations {
-		sort.Slice(observations[id], func(i, j int) bool {
-			return signalObservationLess(observations[id][i], observations[id][j])
-		})
-	}
+	observations := SortedObservations(window)
 
 	uncalibrated := false
 	for _, signal := range window.Signals {
@@ -149,6 +141,7 @@ func (c Config) Score(window Window) (Output, error) {
 
 	band := BandIgnore
 	floorApplied := false
+	floorFamily := ""
 FloorLoop:
 	for _, floor := range c.Floors {
 		for _, family := range families {
@@ -170,6 +163,7 @@ FloorLoop:
 			if floorX > floor.XAbove {
 				band = floor.Band
 				floorApplied = true
+				floorFamily = floor.Family
 				break FloorLoop
 			}
 		}
@@ -184,6 +178,7 @@ FloorLoop:
 		Uncalibrated: uncalibrated,
 		Band:         band,
 		FloorApplied: floorApplied,
+		FloorFamily:  floorFamily,
 		Families:     families,
 		Filters:      filters,
 	}, nil
@@ -238,6 +233,22 @@ func (c Config) confidence(window Window, familiesFired int) float64 {
 		samples*c.Confidence.SamplesWeight +
 		families*c.Confidence.FamiliesWeight
 	return clamp(value, 0, 1)
+}
+
+// SortedObservations groups window signals by ID in the deterministic order
+// used by Score: observations of one ID are sorted by signalObservationLess.
+// It is also used by dry-run reporting so raw values line up with scored ones.
+func SortedObservations(window Window) map[string][]Signal {
+	observations := make(map[string][]Signal, len(window.Signals))
+	for _, signal := range window.Signals {
+		observations[signal.ID] = append(observations[signal.ID], signal)
+	}
+	for id := range observations {
+		sort.Slice(observations[id], func(i, j int) bool {
+			return signalObservationLess(observations[id][i], observations[id][j])
+		})
+	}
+	return observations
 }
 
 // signalObservationLess is the deterministic tie-break for observations of one
