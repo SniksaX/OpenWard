@@ -61,6 +61,7 @@ type Output struct {
 	Uncalibrated bool                `json:"uncalibrated"`
 	Band         string              `json:"band"`
 	FloorApplied bool                `json:"floor_applied"`
+	FloorFamily  string              `json:"floor_family,omitempty"`
 	Families     []FamilyScore       `json:"families"`
 	Filters      []FilterApplication `json:"filters"`
 }
