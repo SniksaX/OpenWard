@@ -32,7 +32,7 @@ func procFixture() map[string]string {
 	return map[string]string{
 		"meminfo":                              "MemTotal:       1000 kB\nMemFree:         100 kB\nMemAvailable:    400 kB\nSwapTotal:       200 kB\nSwapFree:        150 kB\nHugePages_Total:   0\n",
 		"loadavg":                              "0.50 0.25 0.10 1/100 1234\n",
-		"stat":                                 "cpu  100 0 50 200 25 0 0 5 0 0\ncpu0 50 0 25 100 10 0 0 2 0 0\n",
+		"stat":                                 "cpu  100 0 50 200 25 0 0 5 0 0\ncpu0 50 0 25 100 10 0 0 2 0 0\nbtime 1699998765\n",
 		"uptime":                               "1234.50 2000.00\n",
 		"sys/fs/file-nr":                       "1234\t0\t5678\n",
 		"sys/net/netfilter/nf_conntrack_count": "100\n",
@@ -138,6 +138,41 @@ func TestParseCPUStat(t *testing.T) {
 				if got[mode] != want {
 					t.Fatalf("mode %q = %v, want %v", mode, got[mode], want)
 				}
+			}
+		})
+	}
+}
+
+func TestParseBootTime(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		want    int64
+		wantErr bool
+	}{
+		{name: "valid", input: "cpu  1 0 0 1 0 0 0 0 0 0\nbtime 1699998765\n", want: 1699998765},
+		{name: "missing", input: "cpu  1 0 0 1 0 0 0 0 0 0\n", wantErr: true},
+		{name: "malformed number", input: "btime not-a-number\n", wantErr: true},
+		{name: "malformed float", input: "btime 1699998765.5\n", wantErr: true},
+		{name: "missing value", input: "btime\n", wantErr: true},
+		{name: "non-positive", input: "btime 0\n", wantErr: true},
+		{name: "extra field", input: "btime 1699998765 extra\n", wantErr: true},
+		{name: "empty", input: "", wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseBootTime([]byte(tc.input))
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("parseBootTime() error = nil, want error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseBootTime() error = %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("parseBootTime() = %v, want %v", got, tc.want)
 			}
 		})
 	}
@@ -327,7 +362,7 @@ func TestProcCollectorSuccess(t *testing.T) {
 
 	expected := `# HELP openward_host_boot_time_seconds Host boot time as a Unix timestamp in seconds.
 # TYPE openward_host_boot_time_seconds gauge
-openward_host_boot_time_seconds 1.6999987655e+09
+openward_host_boot_time_seconds 1.699998765e+09
 # HELP openward_host_conntrack_entries Current conntrack entries.
 # TYPE openward_host_conntrack_entries gauge
 openward_host_conntrack_entries 100
@@ -409,6 +444,55 @@ openward_host_scrape_success 0
 `
 	if err := testutil.CollectAndCompare(collector, strings.NewReader(expected)); err != nil {
 		t.Fatalf("unexpected metrics:\n%v", err)
+	}
+}
+
+func TestProcCollectorMissingBootTimeFailsScrape(t *testing.T) {
+	files := procFixture()
+	files["stat"] = "cpu  100 0 50 200 25 0 0 5 0 0\ncpu0 50 0 25 100 10 0 0 2 0 0\n"
+	root := writeFiles(t, files)
+	collector := NewProcCollector(ProcOptions{ProcRoot: root, Interfaces: []string{"wg0", "ens3"}})
+
+	families := gatherCollector(t, collector)
+	if _, ok := families["openward_host_boot_time_seconds"]; ok {
+		t.Fatal("boot time metric must be omitted when btime is missing")
+	}
+	if got := families["openward_host_scrape_success"].GetMetric()[0].GetGauge().GetValue(); got != 0 {
+		t.Fatalf("scrape success = %v, want 0", got)
+	}
+	if _, ok := families["openward_host_uptime_seconds"]; !ok {
+		t.Fatal("uptime metric should still be emitted when btime is missing")
+	}
+}
+
+func TestProcCollectorMalformedBootTimeFailsScrape(t *testing.T) {
+	files := procFixture()
+	files["stat"] = "cpu  100 0 50 200 25 0 0 5 0 0\ncpu0 50 0 25 100 10 0 0 2 0 0\nbtime not-a-number\n"
+	root := writeFiles(t, files)
+	collector := NewProcCollector(ProcOptions{ProcRoot: root, Interfaces: []string{"wg0", "ens3"}})
+
+	families := gatherCollector(t, collector)
+	if _, ok := families["openward_host_boot_time_seconds"]; ok {
+		t.Fatal("boot time metric must be omitted when btime is malformed")
+	}
+	if got := families["openward_host_scrape_success"].GetMetric()[0].GetGauge().GetValue(); got != 0 {
+		t.Fatalf("scrape success = %v, want 0", got)
+	}
+}
+
+func TestProcCollectorBootTimeIgnoresClockAndUptime(t *testing.T) {
+	files := procFixture()
+	root := writeFiles(t, files)
+	// The clock and uptime would give 1699998765.5; the integer btime is used.
+	collector := NewProcCollector(ProcOptions{
+		ProcRoot:   root,
+		Interfaces: []string{"wg0", "ens3"},
+		Now:        func() time.Time { return time.Unix(1700000000, 0) },
+	})
+	families := gatherCollector(t, collector)
+	metric := families["openward_host_boot_time_seconds"].GetMetric()
+	if len(metric) != 1 || metric[0].GetGauge().GetValue() != 1699998765 {
+		t.Fatalf("boot time = %v, want 1699998765 from btime", metric)
 	}
 }
 
