@@ -326,3 +326,48 @@ The CI gate is deterministic: recorded scenario traces are replayed through dete
 - Which verifier model and timeout budget to use, and how shadow verdicts are logged.
 - Where the service should get per-family sleeping-laptop counts; today it sends an empty map.
 - Whether maintenance should suppress the availability floor signals; the current rule suppresses them along with the rest of availability.
+
+## 11. Fault injection
+
+Real labels come from fault injection on the gateway. The scripts in
+`scripts/fault-injection/` are run by the operator on the gateway and never in
+CI. Their traces are labeled `real` or `benign` by the scenario and are inputs
+for calibration, not measurements.
+
+| Script | Default label | Action |
+|---|---|---|
+| `service_down.sh` | `real` | Stop nginx for `--duration` seconds (default 90, maximum 300), then start it. Requires `--apply` and an interactive `yes` confirmation. |
+| `idle_control.sh` | `benign` | No action; record a quiet window (default 15 minutes). |
+| `manual_traffic.sh` | `benign` | Print numbered instructions for a large legitimate transfer from an admin peer; the operator presses Enter to mark start and end. |
+| `manual_endpoint_change.sh` | `real` | Print numbered instructions to move a phone from Wi-Fi to 4G; the operator presses Enter to mark start and end. |
+
+Every script is a dry run by default; `--apply` is required to act, and a dry
+run changes no service and writes no trace file. `--label real|benign` overrides
+the scenario default. The run id is the UTC timestamp plus the scenario name.
+The script refuses to run unless both `wardbell` and `openward` are active. Only
+`systemctl stop nginx` and `systemctl start nginx` may use `sudo`; after nginx is
+stopped a trap restores it on normal exit and on INT, TERM and HUP, including an
+interrupted run. The scripts never write `/etc/wireguard/wg0.conf`, never touch
+iptables, ufw or nftables, never call a mutating OpenWard API endpoint, and never
+create or remove a peer.
+
+At the end of an applied scenario the script writes
+`~/wardbell-runs/<run id>.json` outside the repository. The JSON contains
+`scenario`, `label`, `run_id`, `start`, `end` (UTC ISO), `start_unix`,
+`end_unix`, `git_sha`, `journal` (the `journalctl -u wardbell --since --until`
+lines in the window) and `prometheus` with query_range responses at a 15 second
+step for `up`, `openward_service_up`, `rate(openward_peer_receive_bytes_total[1m])`,
+`rate(openward_peer_transmit_bytes_total[1m])` and
+`increase(openward_peer_endpoint_changes_total[1m])`. The `[1m]` rate window and
+all thresholds remain placeholders. `PROMETHEUS_URL` defaults to
+`http://127.0.0.1:9090`. An interrupted run restores nginx and does not write a
+trace.
+
+Mirror-drop and lateral-drop scenarios are not implemented: there is no server
+peer in the topology to originate a server-to-user mirror drop or a lateral
+scan, so those families cannot be injected with the current setup.
+
+`scripts/test-fault-injection.sh` runs the scripts locally with stubbed
+`systemctl`, `sudo`, `curl` and `journalctl`; it checks that the dry run has no
+side effect, inactive services are refused, `--apply` restarts nginx on an
+interrupted run, and the run file is valid JSON.
