@@ -967,3 +967,78 @@ func TestSelfFailureNeverSuppressedByMaintenance(t *testing.T) {
 		t.Fatalf("self-failure alerts = %d, want 1", am.count())
 	}
 }
+
+func TestOnceIncludesContributingDetails(t *testing.T) {
+	svc, prom, am, queries, _ := newFixtures(t)
+	prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+	decision, err := svc.Once(context.Background())
+	if err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	if !decision.DryRun || decision.Band != wardbell.BandSendDirect || decision.FloorFamily != "isolation_breach" || !decision.FloorApplied {
+		t.Fatalf("decision = %+v, want dry-run send_direct with isolation floor", decision)
+	}
+	if len(decision.Families) != 1 {
+		t.Fatalf("families = %+v, want one contributing family", decision.Families)
+	}
+	family := decision.Families[0]
+	if family.ID != "isolation_breach" || family.X <= 0 || family.Score <= 0 {
+		t.Fatalf("family = %+v, want positive isolation_breach", family)
+	}
+	if len(family.Signals) != 1 {
+		t.Fatalf("signals = %+v, want one contributing signal", family.Signals)
+	}
+	signal := family.Signals[0]
+	if signal.ID != "mirror_drop_server_to_admin" || signal.Value != 5 || signal.BaselineMedian != 0 || signal.Intensity != 1 || signal.Idf <= 0 {
+		t.Fatalf("signal = %+v, want raw value plus idf and intensity", signal)
+	}
+	encoded, err := json.Marshal(decision)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	for _, key := range []string{`"mode"`, `"dry_run"`, `"band"`, `"score"`, `"confidence"`, `"uncalibrated"`, `"floor_applied"`, `"floor_family"`, `"top_family"`, `"action"`, `"families"`, `"value"`, `"baseline_median"`, `"idf"`, `"intensity"`} {
+		if !strings.Contains(string(encoded), key) {
+			t.Fatalf("dry-run JSON missing %s: %s", key, encoded)
+		}
+	}
+	if strings.Contains(string(encoded), "10.200") || strings.Contains(string(encoded), "peer_name") {
+		t.Fatalf("dry-run JSON leaks peer identity: %s", encoded)
+	}
+	if am.count() != 0 {
+		t.Fatalf("once posted %d alerts", am.count())
+	}
+}
+
+func TestOnceIgnoreOmitsContributingDetails(t *testing.T) {
+	svc, _, _, _, _ := newFixtures(t)
+	decision, err := svc.Once(context.Background())
+	if err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	if decision.Band != wardbell.BandIgnore || decision.FloorFamily != "" || len(decision.Families) != 0 {
+		t.Fatalf("decision = %+v, want ignore with no contributing families or floor", decision)
+	}
+}
+
+func TestOnceUncalibratedIncludesFloorAndSignalDetails(t *testing.T) {
+	svc, prom, am, queries, _ := newFixtures(t)
+	prom.setHistory(queries, "0")
+	prom.setSignal(queries, "service_down", "value", "1")
+	decision, err := svc.Once(context.Background())
+	if err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	if !decision.Uncalibrated || !decision.FloorApplied || decision.FloorFamily != "availability" || decision.Band != wardbell.BandSendDirect {
+		t.Fatalf("decision = %+v, want uncalibrated availability send_direct", decision)
+	}
+	if len(decision.Families) != 1 || decision.Families[0].ID != "availability" || len(decision.Families[0].Signals) != 1 {
+		t.Fatalf("families = %+v, want availability with one signal", decision.Families)
+	}
+	signal := decision.Families[0].Signals[0]
+	if signal.ID != "service_down" || signal.Value != 1 || signal.Idf != 1.0 || signal.Intensity != 1 {
+		t.Fatalf("signal = %+v, want service_down with uncalibrated idf 1.0", signal)
+	}
+	if am.count() != 0 {
+		t.Fatalf("once posted %d alerts", am.count())
+	}
+}
