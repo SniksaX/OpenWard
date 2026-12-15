@@ -19,6 +19,7 @@ All notable changes to OpenWard are documented in this file.
 - Job-scoped baseline history query with validated placeholder `history_job` (`openward`), rendered with quoting so unrelated scrape targets cannot shrink N and no environment value is injected into PromQL.
 - `WARDBELL_MAINTENANCE_UNTIL` (RFC3339, empty means off) replaces the on/off maintenance flag; maintenance applies only while the clock is before the end time, and invalid or past values mean off. The self-failure alert is never suppressed by maintenance.
 
+- Wardbell fault-injection scripts for labeled `service_down`, `idle_control`, `manual_traffic` and `manual_endpoint_change` traces, with dry-run defaults, nginx restoration traps and JSON run files under `~/wardbell-runs/`; mirror and lateral drop scenarios are not implemented because there is no server peer.
 ### Changed
 
 - `docs/wardbell.md` sections 3 to 6 and 9 describe the implemented families, formula, bands, restricted floors, filters, verifier contract, service and remaining work. Nothing is measured yet.
