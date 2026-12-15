@@ -179,7 +179,7 @@ func (c *peerCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	now := c.now().Unix()
 	for _, peer := range snapshot.Peers {
-		ch <- prometheus.MustNewConstMetric(c.alwaysOn, prometheus.GaugeValue, alwaysOnValue(peer.DeviceType), peer.Name, string(peer.Zone))
+		ch <- prometheus.MustNewConstMetric(c.alwaysOn, prometheus.GaugeValue, alwaysOnValue(peer.Zone, peer.DeviceType), peer.Name, string(peer.Zone))
 		if !peer.CreatedAt.IsZero() {
 			age := now - peer.CreatedAt.Unix()
 			if age < 0 {
@@ -210,14 +210,16 @@ func (c *peerCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 }
 
-// alwaysOnValue reports whether a device type is expected to stay online.
-// Server and desktop devices are treated as non-sleeping; mobile and unknown
-// device types may sleep.
-func alwaysOnValue(deviceType types.DeviceType) float64 {
-	switch deviceType {
-	case types.Server, types.Desktop:
+// alwaysOnValue reports whether a peer is expected to stay online. Only server
+// zones (hidden_server, shared_server) and server devices are always on;
+// desktop, mobile, laptop, admin workstations and unknown values are not.
+func alwaysOnValue(zone types.NetworkRole, deviceType types.DeviceType) float64 {
+	switch zone {
+	case types.RoleHiddenServer, types.RoleSharedServer:
 		return 1
-	default:
-		return 0
 	}
+	if deviceType == types.Server {
+		return 1
+	}
+	return 0
 }

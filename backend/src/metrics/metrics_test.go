@@ -247,19 +247,39 @@ func TestDatabaseErrorSetsScrapeFailure(t *testing.T) {
 func TestAlwaysOnValue(t *testing.T) {
 	tests := []struct {
 		name       string
+		zone       types.NetworkRole
 		deviceType types.DeviceType
 		want       float64
 	}{
-		{name: "server", deviceType: types.Server, want: 1},
-		{name: "desktop", deviceType: types.Desktop, want: 1},
-		{name: "mobile", deviceType: types.Mobile, want: 0},
-		{name: "unknown", deviceType: types.DeviceType("pager"), want: 0},
-		{name: "empty", deviceType: "", want: 0},
+		{name: "hidden_server server", zone: types.RoleHiddenServer, deviceType: types.Server, want: 1},
+		{name: "hidden_server desktop", zone: types.RoleHiddenServer, deviceType: types.Desktop, want: 1},
+		{name: "hidden_server mobile", zone: types.RoleHiddenServer, deviceType: types.Mobile, want: 1},
+		{name: "hidden_server unknown", zone: types.RoleHiddenServer, deviceType: types.DeviceType("laptop"), want: 1},
+		{name: "shared_server server", zone: types.RoleSharedServer, deviceType: types.Server, want: 1},
+		{name: "shared_server desktop", zone: types.RoleSharedServer, deviceType: types.Desktop, want: 1},
+		{name: "shared_server mobile", zone: types.RoleSharedServer, deviceType: types.Mobile, want: 1},
+		{name: "admin server", zone: types.RoleAdmin, deviceType: types.Server, want: 1},
+		{name: "admin desktop", zone: types.RoleAdmin, deviceType: types.Desktop, want: 0},
+		{name: "admin mobile", zone: types.RoleAdmin, deviceType: types.Mobile, want: 0},
+		{name: "employee server", zone: types.RoleEmployee, deviceType: types.Server, want: 1},
+		{name: "employee desktop", zone: types.RoleEmployee, deviceType: types.Desktop, want: 0},
+		{name: "employee mobile", zone: types.RoleEmployee, deviceType: types.Mobile, want: 0},
+		{name: "gamer server", zone: types.RoleGamer, deviceType: types.Server, want: 1},
+		{name: "gamer desktop", zone: types.RoleGamer, deviceType: types.Desktop, want: 0},
+		{name: "gamer mobile", zone: types.RoleGamer, deviceType: types.Mobile, want: 0},
+		{name: "guest server", zone: types.RoleGuest, deviceType: types.Server, want: 1},
+		{name: "guest desktop", zone: types.RoleGuest, deviceType: types.Desktop, want: 0},
+		{name: "guest mobile", zone: types.RoleGuest, deviceType: types.Mobile, want: 0},
+		{name: "unknown zone server", zone: types.NetworkRole("unknown"), deviceType: types.Server, want: 1},
+		{name: "unknown zone desktop", zone: types.NetworkRole("unknown"), deviceType: types.Desktop, want: 0},
+		{name: "unknown zone unknown device", zone: types.NetworkRole("unknown"), deviceType: types.DeviceType("laptop"), want: 0},
+		{name: "laptop device in admin", zone: types.RoleAdmin, deviceType: types.DeviceType("laptop"), want: 0},
+		{name: "unknown device in employee", zone: types.RoleEmployee, deviceType: types.DeviceType("unknown"), want: 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := alwaysOnValue(tc.deviceType); got != tc.want {
-				t.Fatalf("alwaysOnValue(%q) = %v, want %v", tc.deviceType, got, tc.want)
+			if got := alwaysOnValue(tc.zone, tc.deviceType); got != tc.want {
+				t.Fatalf("alwaysOnValue(%q, %q) = %v, want %v", tc.zone, tc.deviceType, got, tc.want)
 			}
 		})
 	}
@@ -271,6 +291,9 @@ func TestPeerAlwaysOn(t *testing.T) {
 		{Name: "desk", IPAddress: "10.200.200.2", PublicKey: "pk-desk", NetworkRole: types.RoleAdmin, DeviceType: types.Desktop},
 		{Name: "mob", IPAddress: "10.200.200.100", PublicKey: "pk-mob", NetworkRole: types.RoleEmployee, DeviceType: types.Mobile},
 		{Name: "legacy", IPAddress: "10.200.200.200", PublicKey: "pk-legacy", NetworkRole: types.RoleGuest},
+		{Name: "shared", IPAddress: "10.200.200.20", PublicKey: "pk-shared", NetworkRole: types.RoleSharedServer, DeviceType: types.Desktop},
+		{Name: "adminsrv", IPAddress: "10.200.200.21", PublicKey: "pk-adminsrv", NetworkRole: types.RoleAdmin, DeviceType: types.Server},
+		{Name: "workstation", IPAddress: "10.200.200.22", PublicKey: "pk-workstation", NetworkRole: types.RoleAdmin, DeviceType: types.DeviceType("laptop")},
 	}
 	m := newTestMetrics(peers, nil, errors.New("wgctrl unavailable"))
 
@@ -282,7 +305,7 @@ func TestPeerAlwaysOn(t *testing.T) {
 	if len(family.GetMetric()) != len(peers) {
 		t.Fatalf("always_on series = %d, want %d", len(family.GetMetric()), len(peers))
 	}
-	want := map[string]float64{"srv": 1, "desk": 1, "mob": 0, "legacy": 0}
+	want := map[string]float64{"srv": 1, "desk": 0, "mob": 0, "legacy": 0, "shared": 1, "adminsrv": 1, "workstation": 0}
 	for _, metric := range family.GetMetric() {
 		name := labelValue(metric, "peer")
 		if got := metric.GetGauge().GetValue(); got != want[name] {
