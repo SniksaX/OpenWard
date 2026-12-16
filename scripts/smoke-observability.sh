@@ -216,6 +216,53 @@ else
   check "grafana dashboard API failed: HTTP ${dashboard_status:-000}: ${dashboard_body}"
 fi
 
+if ((alertmanager_ready == 0)); then
+  check "alertmanager route tests cannot run because alertmanager is not ready"
+elif docker compose -p "$project" -f "$compose_file" exec -T alertmanager amtool --version >/dev/null 2>&1; then
+  check_alert_route() {
+    local description="$1" expected="$2"
+    shift 2
+    local actual
+    if ! actual="$(docker compose -p "$project" -f "$compose_file" exec -T alertmanager \
+      amtool config routes test --config.file=/etc/alertmanager/alertmanager.yml "$@" 2>/dev/null)"; then
+      check "alertmanager route test failed: $description"
+      return
+    fi
+    actual="$(printf '%s' "$actual" | tr -d '\r' | sed '/^$/d')"
+    if [[ "$actual" == "$expected" ]]; then
+      pass "alertmanager route: $description -> $expected"
+    else
+      check "alertmanager route: $description -> ${actual:-nothing}, want $expected"
+    fi
+  }
+  check_alert_route "Wardbell self-failure" email alertname=WardbellSelfFailure severity=warning
+  check_alert_route "critical OpenWardServiceDown" email alertname=OpenWardServiceDown severity=critical signal=availability
+  check_alert_route "traffic spike" null alertname=OpenWardTrafficSpike severity=warning signal=spike
+  check_alert_route "new endpoint" email alertname=OpenWardNewEndpoint severity=warning signal=endpoint
+  check_alert_route "host disk" email alertname=OpenWardHostDiskHigh severity=warning signal=host_stress
+else
+  echo "NOTE: amtool is not present in the alertmanager image; checking routing through the Alertmanager API instead" >&2
+  if status_json="$(curl -fsS --max-time 5 http://127.0.0.1:9093/api/v2/status 2>/dev/null)"; then
+    if printf '%s' "$status_json" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+config = data.get("config", {}).get("original", "")
+markers = ["alertname=~\"Wardbell.*\"", "severity=\"critical\"", "signal=\"spike\""]
+positions = [config.find(marker) for marker in markers]
+ok = all(position >= 0 for position in positions) and positions == sorted(positions)
+ok = ok and ("receiver: \"null\"" in config or "receiver: null" in config)
+ok = ok and "receiver: email" in config
+sys.exit(0 if ok else 1)
+'; then
+      pass "alertmanager routing config via /api/v2/status matches the expected routes"
+    else
+      check "alertmanager routing config via /api/v2/status is missing expected routes"
+    fi
+  else
+    check "alertmanager /api/v2/status failed while checking routing"
+  fi
+fi
+
 if ((problems != 0)); then
   dump_logs
   fail "observability smoke test"
