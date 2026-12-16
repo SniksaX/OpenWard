@@ -143,12 +143,22 @@ type GoldenTrace struct {
 	Filters      []FilterApplication `json:"filters"`
 }
 
+// KnownGap declares a scenario whose intended expected band is not reached yet.
+// ExpectedBand is the intended band; a known gap may be in a lower band without
+// failing the gate, but meeting ExpectedBand fails the gate and must be removed.
+type KnownGap struct {
+	Scenario     string `json:"scenario"`
+	ExpectedBand string `json:"expected_band"`
+	Reason       string `json:"reason"`
+}
+
 // Golden is the synthetic replay baseline. Any band or score input change makes
 // the replay fail until the golden file is updated deliberately.
 type Golden struct {
 	Synthetic    bool          `json:"synthetic"`
 	Placeholders bool          `json:"placeholders"`
 	Traces       []GoldenTrace `json:"traces"`
+	KnownGaps    []KnownGap    `json:"known_gaps"`
 }
 
 // BuildGolden scores every trace with the deterministic scorer. No model runs.
@@ -157,7 +167,7 @@ func BuildGolden(traces []Trace) (Golden, error) {
 	if err != nil {
 		return Golden{}, err
 	}
-	golden := Golden{Synthetic: true, Placeholders: true, Traces: make([]GoldenTrace, 0, len(traces))}
+	golden := Golden{Synthetic: true, Placeholders: true, Traces: make([]GoldenTrace, 0, len(traces)), KnownGaps: make([]KnownGap, 0)}
 	for _, trace := range traces {
 		if err := trace.Validate(); err != nil {
 			return Golden{}, err
@@ -198,14 +208,138 @@ func ParseGolden(data []byte) (Golden, error) {
 	if len(golden.Traces) == 0 {
 		return Golden{}, errors.New("wardbell: golden has no traces")
 	}
+	if err := golden.ValidateKnownGaps(); err != nil {
+		return Golden{}, err
+	}
 	return golden, nil
 }
 
-// GateFailures returns one message for every real scenario in the ignore band.
+// ValidateKnownGaps checks that every known gap names a real trace, is unique
+// and has a closed expected band and a one-line reason.
+func (g Golden) ValidateKnownGaps() error {
+	traces := make(map[string]GoldenTrace, len(g.Traces))
+	for _, trace := range g.Traces {
+		traces[trace.Scenario] = trace
+	}
+	seen := make(map[string]bool, len(g.KnownGaps))
+	for _, gap := range g.KnownGaps {
+		trace, ok := traces[gap.Scenario]
+		if !ok {
+			return fmt.Errorf("wardbell: known gap %q has no trace", gap.Scenario)
+		}
+		if trace.Label != LabelReal {
+			return fmt.Errorf("wardbell: known gap %q must be a real scenario", gap.Scenario)
+		}
+		if seen[gap.Scenario] {
+			return fmt.Errorf("wardbell: duplicate known gap %q", gap.Scenario)
+		}
+		seen[gap.Scenario] = true
+		if gap.ExpectedBand != BandGrey && gap.ExpectedBand != BandSendDirect {
+			return fmt.Errorf("wardbell: known gap %q expected_band must be grey or send_direct, got %q", gap.Scenario, gap.ExpectedBand)
+		}
+		if strings.TrimSpace(gap.Reason) == "" || strings.ContainsAny(gap.Reason, "\n\r") {
+			return fmt.Errorf("wardbell: known gap %q needs a one-line reason", gap.Scenario)
+		}
+	}
+	return nil
+}
+
+func bandRank(band string) (int, error) {
+	switch band {
+	case BandIgnore:
+		return 0, nil
+	case BandGrey:
+		return 1, nil
+	case BandSendDirect:
+		return 2, nil
+	default:
+		return 0, fmt.Errorf("unknown band %q", band)
+	}
+}
+
+// knownGapMap is a helper over validated known gaps.
+func knownGapMap(g Golden) map[string]KnownGap {
+	gaps := make(map[string]KnownGap, len(g.KnownGaps))
+	for _, gap := range g.KnownGaps {
+		gaps[gap.Scenario] = gap
+	}
+	return gaps
+}
+
+// KnownGapReports returns one KNOWN GAP line for each known gap that still
+// misses its intended expected band.
+func KnownGapReports(g Golden) []string {
+	traces := make(map[string]GoldenTrace, len(g.Traces))
+	for _, trace := range g.Traces {
+		traces[trace.Scenario] = trace
+	}
+	reports := make([]string, 0, len(g.KnownGaps))
+	for _, gap := range g.KnownGaps {
+		trace, ok := traces[gap.Scenario]
+		if !ok {
+			reports = append(reports, fmt.Sprintf("KNOWN GAP: scenario %q has no trace", gap.Scenario))
+			continue
+		}
+		actual, errActual := bandRank(trace.Band)
+		expected, errExpected := bandRank(gap.ExpectedBand)
+		if errActual != nil || errExpected != nil || actual < expected {
+			reports = append(reports, fmt.Sprintf("KNOWN GAP: scenario %q expected band %q or above, got %q: %s", gap.Scenario, gap.ExpectedBand, trace.Band, gap.Reason))
+		}
+	}
+	return reports
+}
+
+// KnownGapList returns the known gaps list printed at the end of a replay.
+func KnownGapList(g Golden) []string {
+	traces := make(map[string]GoldenTrace, len(g.Traces))
+	for _, trace := range g.Traces {
+		traces[trace.Scenario] = trace
+	}
+	lines := make([]string, 0, len(g.KnownGaps))
+	for _, gap := range g.KnownGaps {
+		trace, ok := traces[gap.Scenario]
+		actual := "<missing>"
+		status := "still missing"
+		if ok {
+			actual = trace.Band
+			rankActual, errActual := bandRank(trace.Band)
+			rankExpected, errExpected := bandRank(gap.ExpectedBand)
+			if errActual == nil && errExpected == nil && rankActual >= rankExpected {
+				status = "meets expected; remove from known_gaps"
+			}
+		}
+		lines = append(lines, fmt.Sprintf("known gap: scenario %q expected band %q or above, actual %q (%s): %s", gap.Scenario, gap.ExpectedBand, actual, status, gap.Reason))
+	}
+	return lines
+}
+
+// GateFailures returns one message for every real scenario that misses its
+// expected band. Known-gap scenarios may miss their intended band without
+// failing, but meeting it fails so the gap must be removed. All other real
+// scenarios must not be in the ignore band.
 func GateFailures(golden Golden) []string {
+	if err := golden.ValidateKnownGaps(); err != nil {
+		return []string{fmt.Sprintf("known gaps invalid: %v", err)}
+	}
+	known := knownGapMap(golden)
 	failures := make([]string, 0)
 	for _, trace := range golden.Traces {
-		if trace.Label == LabelReal && trace.Band == BandIgnore {
+		if trace.Label != LabelReal {
+			continue
+		}
+		if gap, ok := known[trace.Scenario]; ok {
+			actual, errActual := bandRank(trace.Band)
+			expected, errExpected := bandRank(gap.ExpectedBand)
+			if errActual != nil || errExpected != nil {
+				failures = append(failures, fmt.Sprintf("scenario %q has an unknown band %q or expected band %q", trace.Scenario, trace.Band, gap.ExpectedBand))
+				continue
+			}
+			if actual >= expected {
+				failures = append(failures, fmt.Sprintf("known gap %q now meets expected band %q or above (got %q); remove from known_gaps", trace.Scenario, gap.ExpectedBand, trace.Band))
+			}
+			continue
+		}
+		if trace.Band == BandIgnore {
 			failures = append(failures, fmt.Sprintf("scenario %q is real but in band %q", trace.Scenario, trace.Band))
 		}
 	}
