@@ -21,16 +21,19 @@ export FAKE_SYSTEMCTL_LOG="$temporary/systemctl.log"
 export FAKE_SUDO_LOG="$temporary/sudo.log"
 export FAKE_CURL_LOG="$temporary/curl.log"
 export FAKE_JOURNALCTL_LOG="$temporary/journalctl.log"
+export FAKE_SLEEP_LOG="$temporary/sleep.log"
 : >"$FAKE_SYSTEMCTL_LOG"
 : >"$FAKE_SUDO_LOG"
 : >"$FAKE_CURL_LOG"
 : >"$FAKE_JOURNALCTL_LOG"
+: >"$FAKE_SLEEP_LOG"
 
 reset_logs() {
   : >"$FAKE_SYSTEMCTL_LOG"
   : >"$FAKE_SUDO_LOG"
   : >"$FAKE_CURL_LOG"
   : >"$FAKE_JOURNALCTL_LOG"
+  : >"$FAKE_SLEEP_LOG"
 }
 
 cat >"$temporary/bin/systemctl" <<'FAKE'
@@ -84,24 +87,48 @@ printf 'wardbell line one\nwardbell line two\n'
 FAKE
 chmod +x "$temporary/bin/journalctl"
 
+cat >"$temporary/bin/sleep" <<'FAKE'
+#!/usr/bin/env bash
+printf 'sleep %s\n' "$*" >>"${FAKE_SLEEP_LOG:?}"
+if [[ "$1" == *.* ]]; then
+  exec /bin/sleep "$@"
+fi
+if [[ "${FAKE_SLEEP_REAL:-0}" == "1" ]]; then
+  exec /bin/sleep "$@"
+fi
+exit 0
+FAKE
+chmod +x "$temporary/bin/sleep"
+
 validate_run() {
-  local file="$1" scenario="$2" label="$3"
-  python3 - "$file" "$scenario" "$label" <<'PY'
+  local file="$1" scenario="$2" label="$3" expected_settle="${4:-}"
+  python3 - "$file" "$scenario" "$label" "$expected_settle" <<'PY'
 import json
 import sys
 
-path, scenario, label = sys.argv[1], sys.argv[2], sys.argv[3]
+path, scenario, label, expected_settle = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 with open(path, encoding="utf-8") as handle:
     data = json.load(handle)
 assert data["scenario"] == scenario, data.get("scenario")
 assert data["label"] == label, data.get("label")
-for key in ("start", "end", "git_sha", "run_id"):
+for key in ("start", "end", "scenario_start", "scenario_end", "collect_until", "git_sha", "run_id"):
     assert isinstance(data.get(key), str) and data[key], key
+assert data["start"] == data["scenario_start"]
+assert data["end"] == data["scenario_end"]
+assert isinstance(data["settle_seconds"], int)
+assert data["settle_seconds"] >= 0
+if expected_settle:
+    assert data["settle_seconds"] == int(expected_settle), data["settle_seconds"]
+assert data["collect_until_unix"] >= data["end_unix"]
 journal = data["journal"]
 assert journal["unit"] == "wardbell", journal
 assert journal["lines"] == ["wardbell line one", "wardbell line two"], journal["lines"]
+assert journal["since"] < data["scenario_start"], (journal["since"], data["scenario_start"])
+assert journal["until"] == data["collect_until"]
 prom = data["prometheus"]
 assert prom["step"] == "15s", prom["step"]
+assert prom["start"] == data["start_unix"] - 120, (prom["start"], data["start_unix"])
+assert prom["end"] == data["collect_until_unix"], (prom["end"], data["collect_until_unix"])
 queries = prom["queries"]
 for name in ("up", "openward_service_up", "peer_rx_rate", "peer_tx_rate", "endpoint_changes"):
     entry = queries[name]
@@ -163,7 +190,7 @@ pass "service_down requires yes confirmation"
 
 # Interrupted apply must still restart nginx through the trap.
 reset_logs
-"$root/scripts/fault-injection/service_down.sh" --apply --label real --duration 30 \
+FAKE_SLEEP_REAL=1 "$root/scripts/fault-injection/service_down.sh" --apply --label real --duration 30 \
   >"$temporary/interrupted.out" 2>&1 <<<"yes" &
 interrupted_pid=$!
 stop_seen=0
@@ -210,7 +237,7 @@ idle_files=("$HOME"/wardbell-runs/*-idle_control.json)
 if [[ ! -e "${idle_files[0]}" ]]; then
   fail "idle_control wrote no run file"
 fi
-if [[ "$(validate_run "${idle_files[0]}" idle_control benign)" != "valid" ]]; then
+if [[ "$(validate_run "${idle_files[0]}" idle_control benign 0)" != "valid" ]]; then
   fail "idle_control run file is invalid"
 fi
 pass "idle_control run file is valid JSON"
@@ -229,7 +256,7 @@ service_files=("$HOME"/wardbell-runs/*-service_down.json)
 if [[ ! -e "${service_files[0]}" ]]; then
   fail "service_down wrote no run file"
 fi
-if [[ "$(validate_run "${service_files[0]}" service_down real)" != "valid" ]]; then
+if [[ "$(validate_run "${service_files[0]}" service_down real 600)" != "valid" ]]; then
   fail "service_down run file is invalid"
 fi
 grep -q 'journalctl -u wardbell --since ' "$FAKE_JOURNALCTL_LOG" || fail "journalctl was not called with -u wardbell --since"
@@ -242,5 +269,136 @@ grep -q 'openward_peer_receive_bytes_total' "$FAKE_CURL_LOG" || fail "rx rate qu
 grep -q 'openward_peer_transmit_bytes_total' "$FAKE_CURL_LOG" || fail "tx rate query missing"
 grep -q 'openward_peer_endpoint_changes_total' "$FAKE_CURL_LOG" || fail "endpoint changes query missing"
 pass "service_down run file is valid JSON"
+
+
+# --settle waits and prints the remaining time every 60 s (sleep is stubbed).
+reset_logs
+mkdir -p "$temporary/home-settle"
+if ! HOME="$temporary/home-settle" "$root/scripts/fault-injection/idle_control.sh" \
+  --apply --label benign --duration 1 --settle 120 >"$temporary/settle.out" 2>&1; then
+  cat "$temporary/settle.out" >&2
+  fail "settle scenario failed"
+fi
+grep -q 'settle remaining: 120s' "$temporary/settle.out" || fail "settle 120s line missing"
+grep -q 'settle remaining: 60s' "$temporary/settle.out" || fail "settle 60s line missing"
+grep -q '^sleep 60$' "$FAKE_SLEEP_LOG" || fail "settle did not sleep 60s"
+settle_files=("$temporary/home-settle"/wardbell-runs/*-idle_control.json)
+if [[ ! -e "${settle_files[0]}" ]]; then
+  fail "settle run wrote no file"
+fi
+if [[ "$(validate_run "${settle_files[0]}" idle_control benign 120)" != "valid" ]]; then
+  fail "settle run file is invalid"
+fi
+pass "settle waits and prints remaining time"
+
+# Interrupting the settle wait still writes the run file.
+reset_logs
+mkdir -p "$temporary/home-settle-interrupt"
+HOME="$temporary/home-settle-interrupt" FAKE_SLEEP_REAL=1 \
+  "$root/scripts/fault-injection/idle_control.sh" --apply --label benign --duration 1 --settle 300 \
+  >"$temporary/settle-interrupt.out" 2>&1 &
+settle_pid=$!
+settle_seen=0
+for _ in $(seq 1 100); do
+  if grep -q 'settle remaining:' "$temporary/settle-interrupt.out" 2>/dev/null; then
+    settle_seen=1
+    break
+  fi
+  sleep 0.1
+done
+if (( settle_seen == 0 )); then
+  kill -TERM "$settle_pid" 2>/dev/null || true
+  wait "$settle_pid" 2>/dev/null || true
+  fail "settle wait did not start in time"
+fi
+kill -TERM "$settle_pid" 2>/dev/null || true
+set +e
+wait "$settle_pid"
+settle_status=$?
+set -e
+if [[ "$settle_status" != "0" ]]; then
+  cat "$temporary/settle-interrupt.out" >&2
+  fail "interrupted settle exited with status $settle_status, want 0"
+fi
+grep -q 'settle interrupted; collecting now' "$temporary/settle-interrupt.out" || fail "settle interrupt message missing"
+settle_interrupt_files=("$temporary/home-settle-interrupt"/wardbell-runs/*-idle_control.json)
+if [[ ! -e "${settle_interrupt_files[0]}" ]]; then
+  fail "interrupted settle wrote no run file"
+fi
+if [[ "$(validate_run "${settle_interrupt_files[0]}" idle_control benign 300)" != "valid" ]]; then
+  fail "interrupted settle run file is invalid"
+fi
+pass "interrupted settle still writes the run file"
+
+# A short manual window warns and N discards the run.
+reset_logs
+mkdir -p "$temporary/home-short"
+if ! printf '\n\nn\n' | HOME="$temporary/home-short" \
+  "$root/scripts/fault-injection/manual_traffic.sh" --apply --label benign --settle 0 \
+  >"$temporary/short.out" 2>&1; then
+  cat "$temporary/short.out" >&2
+  fail "short manual run with N failed"
+fi
+grep -q 'no action was probably recorded' "$temporary/short.out" || fail "short-window warning missing"
+grep -q 'keep this run? \[y/N\]' "$temporary/short.out" || fail "short-window prompt missing"
+if [[ -e "$temporary/home-short/wardbell-runs" ]]; then
+  fail "short manual run with N wrote a run file"
+fi
+pass "short manual window warns and N discards"
+
+# A short manual window answered y keeps the run.
+reset_logs
+mkdir -p "$temporary/home-short-keep"
+if ! printf '\n\ny\n' | HOME="$temporary/home-short-keep" \
+  "$root/scripts/fault-injection/manual_endpoint_change.sh" --apply --label real --settle 0 \
+  >"$temporary/short-keep.out" 2>&1; then
+  cat "$temporary/short-keep.out" >&2
+  fail "short manual run with y failed"
+fi
+grep -q 'no action was probably recorded' "$temporary/short-keep.out" || fail "short-window warning missing for keep"
+short_files=("$temporary/home-short-keep"/wardbell-runs/*-manual_endpoint_change.json)
+if [[ ! -e "${short_files[0]}" ]]; then
+  fail "short manual run with y wrote no file"
+fi
+if [[ "$(validate_run "${short_files[0]}" manual_endpoint_change real 0)" != "valid" ]]; then
+  fail "short manual kept run file is invalid"
+fi
+pass "short manual window answered y keeps the run"
+
+# collect_only rebuilds a past event without touching services.
+reset_logs
+mkdir -p "$temporary/home-collect"
+if ! HOME="$temporary/home-collect" "$root/scripts/fault-injection/collect_only.sh" \
+  --scenario service_down --label real \
+  --start 2026-12-16T10:00:00Z --end 2026-12-16T10:01:00Z --settle 120 \
+  >"$temporary/collect-only.out" 2>&1; then
+  cat "$temporary/collect-only.out" >&2
+  fail "collect_only failed"
+fi
+collect_files=("$temporary/home-collect"/wardbell-runs/*-service_down.json)
+if [[ ! -e "${collect_files[0]}" ]]; then
+  fail "collect_only wrote no file"
+fi
+if [[ "$(validate_run "${collect_files[0]}" service_down real 120)" != "valid" ]]; then
+  fail "collect_only run file is invalid"
+fi
+python3 - "${collect_files[0]}" <<'PY'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as handle:
+    data = json.load(handle)
+assert data["start"] == "2026-12-16T10:00:00Z", data["start"]
+assert data["scenario_start"] == "2026-12-16T10:00:00Z", data["scenario_start"]
+assert data["end"] == "2026-12-16T10:01:00Z", data["end"]
+assert data["scenario_end"] == "2026-12-16T10:01:00Z", data["scenario_end"]
+assert data["collect_until"] == "2026-12-16T10:03:00Z", data["collect_until"]
+assert data["journal"]["since"] == "2026-12-16T09:58:00Z", data["journal"]["since"]
+assert data["journal"]["until"] == "2026-12-16T10:03:00Z", data["journal"]["until"]
+PY
+if grep -q 'systemctl\|sudo' "$FAKE_SYSTEMCTL_LOG" "$FAKE_SUDO_LOG"; then
+  fail "collect_only touched systemctl or sudo"
+fi
+grep -q 'journalctl -u wardbell --since 2026-12-16T09:58:00Z --until 2026-12-16T10:03:00Z' "$FAKE_JOURNALCTL_LOG" || fail "collect_only journal window is wrong"
+pass "collect_only rebuilds JSON read-only"
 
 echo "fault injection tests passed"
