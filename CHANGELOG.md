@@ -27,6 +27,9 @@ All notable changes to OpenWard are documented in this file.
 ### Changed
 
 - `docs/wardbell.md` sections 3 to 6 and 9 describe the implemented families, formula, bands, restricted floors, filters, verifier contract, service and remaining work. Nothing is measured yet.
+- Wardbell `idf` is normalized to `idf_norm = ln(1 + N/(1+n))/ln(1+N)` in `[0,1]` and used for every `x_f` and floor contribution; `endpoint_changes` and `new_endpoint` share the placeholder `endpoint_churn` group and contribute their group maximum once. No weights, scales or thresholds were retuned.
+- `wardbell once` contributing signal details now include `idf_norm` and `group` alongside the existing fields.
+- Synthetic replay bands changed: server ping `send_direct` 29.86 to 19.53, port scan `grey` 15.87 to `ignore` 9.09, stolen key `grey` 17.67 to `ignore` 9.09, tunnel down `send_direct` 8.74 to 6.02, download 8.47 to 5.46, blip 4.42 to 3.12. The replay gate now fails on the two real scenarios that became `ignore`; this calibration finding was reported, not hidden by retuning or weakening the gate.
 
 ### Fixed
 
