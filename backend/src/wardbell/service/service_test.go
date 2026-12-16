@@ -1048,8 +1048,8 @@ func TestOnceUncalibratedIncludesFloorAndSignalDetails(t *testing.T) {
 		t.Fatalf("families = %+v, want availability with one signal", decision.Families)
 	}
 	signal := decision.Families[0].Signals[0]
-	if signal.ID != "service_down" || signal.Value != 1 || signal.Idf != 1.0 || signal.Intensity != 1 {
-		t.Fatalf("signal = %+v, want service_down with uncalibrated idf 1.0", signal)
+	if signal.ID != "service_down" || signal.Value != 1 || signal.Idf != 0 || signal.IDFNorm != 1.0 || signal.Intensity != 1 {
+		t.Fatalf("signal = %+v, want service_down with uncalibrated idf_norm 1.0 and raw idf 0", signal)
 	}
 	if am.count() != 0 {
 		t.Fatalf("once posted %d alerts", am.count())
