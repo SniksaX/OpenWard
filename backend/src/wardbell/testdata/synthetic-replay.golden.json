@@ -174,8 +174,8 @@
       "scenario": "stolen_key_new_endpoint",
       "label": "real",
       "band": "ignore",
-      "score": 9.09090909090909,
-      "confidence": 0.65,
+      "score": 14.589977444646538,
+      "confidence": 0.75,
       "floor_applied": false,
       "window": {
         "minutes": 5,
@@ -193,9 +193,24 @@
             "baseline_median": 0,
             "fires_in_baseline": 0,
             "baseline_windows": 99
+          },
+          {
+            "id": "rx_spike",
+            "value": 1466270.0449727664,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          },
+          {
+            "id": "tx_spike",
+            "value": 488756.6816575888,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
           }
         ],
         "peers_involved": {
+          "data_movement": 1,
           "identity": 1
         },
         "duration_seconds": 330,
@@ -242,9 +257,24 @@
         },
         {
           "id": "data_movement",
-          "x": 0,
-          "score": 0,
-          "signals": []
+          "x": 1.4661146942687882,
+          "score": 5.499068353737448,
+          "signals": [
+            {
+              "id": "rx_spike",
+              "idf": 4.605170185988092,
+              "intensity": 1,
+              "idf_norm": 1,
+              "group": "rx_spike"
+            },
+            {
+              "id": "tx_spike",
+              "idf": 4.605170185988092,
+              "intensity": 0.46611469426878815,
+              "idf_norm": 1,
+              "group": "tx_spike"
+            }
+          ]
         },
         {
           "id": "availability",
@@ -735,6 +765,18 @@
           ]
         }
       ]
+    }
+  ],
+  "known_gaps": [
+    {
+      "scenario": "port_scan_guest_or_employee",
+      "expected_band": "grey",
+      "reason": "a lone lateral rule drop reaches only x=1 at intensity 1 (20/2.2 = 9.09), below the placeholder grey band; unvalidated until real port-scan traces exist"
+    },
+    {
+      "scenario": "stolen_key_new_endpoint",
+      "expected_band": "grey",
+      "reason": "an endpoint group and a moderate transfer reach only about 14.6, below the placeholder grey band; unvalidated until real stolen-key traces exist"
     }
   ]
 }
