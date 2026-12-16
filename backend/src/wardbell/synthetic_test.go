@@ -173,8 +173,8 @@ func TestGenerateSyntheticTraces(t *testing.T) {
 	}
 	wantBands := map[string]string{
 		"server_pings_user":           BandSendDirect,
-		"port_scan_guest_or_employee": BandGrey,
-		"stolen_key_new_endpoint":     BandGrey,
+		"port_scan_guest_or_employee": BandIgnore,
+		"stolen_key_new_endpoint":     BandIgnore,
 		"tunnel_or_service_down":      BandSendDirect,
 		"large_legitimate_download":   BandIgnore,
 		"laptop_sleep":                BandIgnore,

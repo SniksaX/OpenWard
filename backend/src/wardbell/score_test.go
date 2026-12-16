@@ -9,15 +9,21 @@ import (
 
 // Golden hand-computed numbers (placeholders, not measurements):
 //
-// idf = ln(1 + 99/(1+0)) = ln(100) = 4.60517 for every signal below.
-// lateral: value 6.2972, baseline 0, scale 10 -> intensity 0.62972 -> x = 2.9000
-//   sat = 2.9/(2.9+1.2) = 0.70732; 20 * sat = 14.146 -> 14.1 (ignore band)
-// identity: value 1.4766, baseline 0, scale 2 -> intensity 0.7383 -> x = 3.4000
-//   sat = 3.4/(3.4+1.2) = 0.73913; 20 * sat = 14.783 -> 14.8 (ignore band)
-// lateral + identity: 14.146 + 14.783 = 28.929 -> 28.9 (grey band)
-// isolation: value 2.1715, baseline 0, scale 5 -> intensity 0.4343 -> x = 2.0000
-//   sat = 2.0/(2.0+1.2) = 0.62500; 35 * sat = 21.875 -> 21.9
-//   all three: 50.804 -> 50.8 (send_direct, floor applied)
+// With N = 99 and n = 0, idf = ln(100) = 4.60517 and ln(1+N) = ln(100), so
+// idf_norm = 1.0 for every signal below. Group max means a signal contributes
+// at most its weight * 1/(1+k) before other groups are added.
+// lateral: value 6.2972, scale 10 -> intensity 0.62972 -> x 0.62972
+//   sat = 0.62972/(0.62972+1.2) = 0.34414; 20 * sat = 6.883 -> 6.9 (ignore)
+// identity: endpoint_changes value 1.4766, scale 2 -> intensity 0.7383 -> x 0.7383
+//   sat = 0.7383/(0.7383+1.2) = 0.38089; 20 * sat = 7.618 -> 7.6 (ignore)
+// lateral + identity: 6.883 + 7.618 = 14.501 -> 14.5 (ignore)
+// data_movement: rx 1500000 (intensity 1) + tx 500000 (intensity 0.47684) are
+//   separate groups -> x 1.47684; sat = 1.47684/(1.47684+1.2) = 0.55170;
+//   10 * sat = 5.517 -> 5.5
+// lateral + identity + data_movement: 20.018 -> 20.0 (grey)
+// isolation: value 2.1715, scale 5 -> intensity 0.4343 -> x 0.4343;
+//   sat = 0.4343/(0.4343+1.2) = 0.26576; 35 * sat = 9.302 -> 9.3
+//   all four: 29.320 -> 29.3 (send_direct, isolation floor applied)
 
 func obs(id string, value float64) Signal {
 	return Signal{ID: id, Value: value, BaselineMedian: 0, FiresInBaseline: 0, BaselineWindows: 99}
@@ -58,6 +64,7 @@ func assertNear(t *testing.T, name string, got, want float64) {
 func TestGoldenScores(t *testing.T) {
 	lateral := obs("lateral_drop_guest_to_all", 6.2972)
 	identity := obs("endpoint_changes", 1.4766)
+	data := []Signal{obs("rx_spike", 1500000), obs("tx_spike", 500000)}
 	isolation := obs("mirror_drop_server_to_admin", 2.1715)
 
 	cfg, err := DefaultConfig()
@@ -76,41 +83,53 @@ func TestGoldenScores(t *testing.T) {
 		{
 			name:      "lateral alone",
 			signals:   []Signal{lateral},
-			wantScore: 14.1,
+			wantScore: 6.9,
 			wantBand:  BandIgnore,
 			familyChecks: map[string]float64{
-				"lateral": 14.1,
+				"lateral": 6.9,
 			},
 		},
 		{
 			name:      "identity alone",
 			signals:   []Signal{identity},
-			wantScore: 14.8,
+			wantScore: 7.6,
 			wantBand:  BandIgnore,
 			familyChecks: map[string]float64{
-				"identity": 14.8,
+				"identity": 7.6,
 			},
 		},
 		{
-			name:      "lateral and identity are grey",
+			name:      "lateral and identity stay ignore",
 			signals:   []Signal{lateral, identity},
-			wantScore: 28.9,
+			wantScore: 14.5,
+			wantBand:  BandIgnore,
+			familyChecks: map[string]float64{
+				"lateral":  6.9,
+				"identity": 7.6,
+			},
+		},
+		{
+			name:      "identity data and lateral reach grey",
+			signals:   append([]Signal{lateral, identity}, data...),
+			wantScore: 20.0,
 			wantBand:  BandGrey,
 			familyChecks: map[string]float64{
-				"lateral":  14.1,
-				"identity": 14.8,
+				"lateral":       6.9,
+				"identity":      7.6,
+				"data_movement": 5.5,
 			},
 		},
 		{
 			name:      "isolation pushes the total to send direct",
-			signals:   []Signal{lateral, identity, isolation},
-			wantScore: 50.8,
+			signals:   append([]Signal{lateral, identity, isolation}, data...),
+			wantScore: 29.3,
 			wantBand:  BandSendDirect,
 			wantFloor: true,
 			familyChecks: map[string]float64{
-				"lateral":          14.1,
-				"identity":         14.8,
-				"isolation_breach": 21.9,
+				"lateral":          6.9,
+				"identity":         7.6,
+				"data_movement":    5.5,
+				"isolation_breach": 9.3,
 			},
 		},
 	}
@@ -276,8 +295,8 @@ func TestSaturationStaysBelowFamilyWeight(t *testing.T) {
 			if family.Score >= cfg.Weights["lateral"] {
 				t.Fatalf("lateral family score = %v, must stay below weight %v", family.Score, cfg.Weights["lateral"])
 			}
-			if family.Score <= cfg.Weights["lateral"]*0.9 {
-				t.Fatalf("lateral family score = %v, want near saturation", family.Score)
+			if family.Score <= cfg.Weights["lateral"]*0.75 {
+				t.Fatalf("lateral family score = %v, want substantial saturation", family.Score)
 			}
 		}
 	}
@@ -450,31 +469,29 @@ func TestAvailabilityFloorIsRestricted(t *testing.T) {
 
 func TestRepeatedObservationSaturation(t *testing.T) {
 	observation := obs("lateral_drop_guest_to_all", 1000000)
-	counts := []int{1, 10, 100}
-	previous := -1.0
-	for _, count := range counts {
+	base := -1.0
+	for _, count := range []int{1, 10, 100} {
 		signals := make([]Signal, 0, count)
 		for i := 0; i < count; i++ {
 			signals = append(signals, observation)
 		}
-		window := goldenWindow(signals...)
-		output, err := Score(window)
+		output, err := Score(goldenWindow(signals...))
 		if err != nil {
 			t.Fatalf("Score(count=%d): %v", count, err)
 		}
-		lateral := 0.0
-		for _, family := range output.Families {
-			if family.ID == "lateral" {
-				lateral = family.Score
-			}
+		lateral := familyByName(t, output, "lateral")
+		if base < 0 {
+			base = lateral.Score
 		}
-		if lateral <= previous {
-			t.Fatalf("lateral score at %d repeats = %v, want above %v", count, lateral, previous)
+		if math.Abs(lateral.Score-base) > 1e-9 {
+			t.Fatalf("lateral score at %d repeats = %v, want %v: one signal group contributes its max once", count, lateral.Score, base)
 		}
-		if lateral >= 20 {
-			t.Fatalf("lateral score at %d repeats = %v, must stay below weight 20", count, lateral)
+		if lateral.Score >= 20 {
+			t.Fatalf("lateral score = %v, must stay below weight 20", lateral.Score)
 		}
-		previous = lateral
+		if lateral.X > 1 {
+			t.Fatalf("lateral x = %v, want at most 1 for one signal group", lateral.X)
+		}
 	}
 }
 
@@ -523,17 +540,14 @@ func TestSleepingLaptopsElsewhereDoNotExcuseIdentity(t *testing.T) {
 			t.Fatalf("availability should be excused when all three involved peers are sleeping laptops: %+v", family)
 		}
 	}
-	if output.Band == BandIgnore {
-		t.Fatalf("identity attack must not fall into ignore: %+v", output)
+	if output.Band != BandIgnore {
+		t.Fatalf("one identity signal with normalized idf should stay ignore: %+v", output)
 	}
 }
 
-func TestRepeatedObservationUsesEachObservation(t *testing.T) {
+func TestRepeatedObservationUsesGroupMaximum(t *testing.T) {
 	first := Signal{ID: "lateral_drop_guest_to_all", Value: 6.2972, BaselineMedian: 0, FiresInBaseline: 0, BaselineWindows: 99}
 	second := Signal{ID: "lateral_drop_guest_to_all", Value: 1, BaselineMedian: 0, FiresInBaseline: 0, BaselineWindows: 99}
-	idf := math.Log(1 + 99)
-	wantX := idf*(6.2972/10) + idf*(1.0/10)
-
 	distinct, err := Score(goldenWindow(first, second))
 	if err != nil {
 		t.Fatalf("Score distinct: %v", err)
@@ -542,11 +556,11 @@ func TestRepeatedObservationUsesEachObservation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Score same: %v", err)
 	}
-	if math.Abs(familyX(t, distinct, "lateral")-wantX) > 1e-9 {
-		t.Fatalf("distinct x = %v, want %v", familyX(t, distinct, "lateral"), wantX)
+	if math.Abs(familyX(t, distinct, "lateral")-0.62972) > 1e-9 {
+		t.Fatalf("distinct x = %v, want group max 0.62972", familyX(t, distinct, "lateral"))
 	}
-	if math.Abs(distinct.Score-same.Score) < 1e-9 {
-		t.Fatalf("different observations must score differently from the same observation twice: %v", distinct.Score)
+	if math.Abs(distinct.Score-same.Score) > 1e-9 {
+		t.Fatalf("one group must contribute its max once: distinct=%v same=%v", distinct.Score, same.Score)
 	}
 	lateral := familyByName(t, distinct, "lateral")
 	if len(lateral.Signals) != 2 {
@@ -555,24 +569,39 @@ func TestRepeatedObservationUsesEachObservation(t *testing.T) {
 	if math.Abs(lateral.Signals[0].Intensity-0.1) > 1e-9 || math.Abs(lateral.Signals[1].Intensity-0.62972) > 1e-9 {
 		t.Fatalf("signal order/intensity = %+v, want deterministic ascending value order", lateral.Signals)
 	}
+	for _, scored := range lateral.Signals {
+		if scored.Group != "lateral_drop_guest_to_all" {
+			t.Fatalf("signal group = %q, want own signal ID for an ungrouped signal", scored.Group)
+		}
+		if math.Abs(scored.IDFNorm-1.0) > 1e-9 || scored.Idf <= 0 {
+			t.Fatalf("signal idf = %v idf_norm = %v, want raw positive and normalized 1", scored.Idf, scored.IDFNorm)
+		}
+	}
 }
 
 func TestRepeatedObservationUsesEachBaseline(t *testing.T) {
-	a := Signal{ID: "lateral_drop_guest_to_all", Value: 10, BaselineMedian: 0, FiresInBaseline: 0, BaselineWindows: 99}
-	b := Signal{ID: "lateral_drop_guest_to_all", Value: 10, BaselineMedian: 5, FiresInBaseline: 50, BaselineWindows: 99}
+	a := Signal{ID: "lateral_drop_guest_to_all", Value: 5, BaselineMedian: 0, FiresInBaseline: 0, BaselineWindows: 99}
+	b := Signal{ID: "lateral_drop_guest_to_all", Value: 10, BaselineMedian: 2, FiresInBaseline: 50, BaselineWindows: 99}
 	output, err := Score(goldenWindow(a, b))
 	if err != nil {
 		t.Fatalf("Score: %v", err)
 	}
 	idfA := math.Log(1 + 99)
+	idfNormA := idfA / math.Log(100)
 	idfB := math.Log(1 + 99.0/51.0)
-	wantX := idfA*1 + idfB*0.5
+	idfNormB := idfB / math.Log(100)
+	workA := idfNormA * 0.5
+	workB := idfNormB * 0.8
+	wantX := math.Max(workA, workB)
 	if math.Abs(familyX(t, output, "lateral")-wantX) > 1e-9 {
-		t.Fatalf("x = %v, want %v", familyX(t, output, "lateral"), wantX)
+		t.Fatalf("x = %v, want max group contribution %v", familyX(t, output, "lateral"), wantX)
 	}
 	lateral := familyByName(t, output, "lateral")
 	if len(lateral.Signals) != 2 || math.Abs(lateral.Signals[0].Idf-idfA) > 1e-9 || math.Abs(lateral.Signals[1].Idf-idfB) > 1e-9 {
-		t.Fatalf("idf per observation = %+v, want %v then %v", lateral.Signals, idfA, idfB)
+		t.Fatalf("raw idf per observation = %+v, want %v then %v", lateral.Signals, idfA, idfB)
+	}
+	if math.Abs(lateral.Signals[0].IDFNorm-idfNormA) > 1e-9 || math.Abs(lateral.Signals[1].IDFNorm-idfNormB) > 1e-9 {
+		t.Fatalf("normalized idf per observation = %+v, want %v then %v", lateral.Signals, idfNormA, idfNormB)
 	}
 }
 
@@ -756,8 +785,8 @@ func TestUncalibratedFloorSignals(t *testing.T) {
 			t.Fatalf("score = %v, want positive", output.Score)
 		}
 		iso := familyByName(t, output, "isolation_breach")
-		if len(iso.Signals) != 1 || math.Abs(iso.Signals[0].Idf-cfg.IDFFloorUncalibrated) > 1e-9 {
-			t.Fatalf("isolation signals = %+v, want idf floor %v", iso.Signals, cfg.IDFFloorUncalibrated)
+		if len(iso.Signals) != 1 || math.Abs(iso.Signals[0].IDFNorm-cfg.IDFFloorUncalibrated) > 1e-9 || iso.Signals[0].Idf != 0 {
+			t.Fatalf("isolation signals = %+v, want raw idf 0 and idf_norm floor %v", iso.Signals, cfg.IDFFloorUncalibrated)
 		}
 	})
 
@@ -815,6 +844,68 @@ func TestFloorFamily(t *testing.T) {
 			}
 			if output.FloorFamily != tc.want {
 				t.Fatalf("floor family = %q, want %q", output.FloorFamily, tc.want)
+			}
+		})
+	}
+}
+
+func TestEndpointChangeAloneIsIgnore(t *testing.T) {
+	window := goldenWindow(obs("endpoint_changes", 4), obs("new_endpoint", 1))
+	output, err := Score(window)
+	if err != nil {
+		t.Fatalf("Score: %v", err)
+	}
+	identity := familyByName(t, output, "identity")
+	if math.Abs(identity.X-1.0) > 1e-9 {
+		t.Fatalf("identity x = %v, want 1.0 (group max of two endpoint signals)", identity.X)
+	}
+	if output.Band != BandIgnore || output.FloorApplied {
+		t.Fatalf("one endpoint change band = %q floor = %v, want ignore without floor", output.Band, output.FloorApplied)
+	}
+	if len(identity.Signals) != 2 {
+		t.Fatalf("identity signals = %+v, want both endpoint observations", identity.Signals)
+	}
+	for _, scored := range identity.Signals {
+		if scored.Group != "endpoint_churn" {
+			t.Fatalf("endpoint signal group = %q, want endpoint_churn", scored.Group)
+		}
+	}
+}
+
+func TestIdentityDataLateralReachGrey(t *testing.T) {
+	window := goldenWindow(
+		obs("endpoint_changes", 2),
+		obs("lateral_drop_guest_to_all", 10),
+		obs("rx_spike", 1500000),
+		obs("tx_spike", 500000),
+	)
+	output, err := Score(window)
+	if err != nil {
+		t.Fatalf("Score: %v", err)
+	}
+	if output.Band != BandGrey || output.FloorApplied {
+		t.Fatalf("identity + data_movement + lateral band = %q floor = %v, want grey without floor", output.Band, output.FloorApplied)
+	}
+}
+
+func TestFloorsStillSendDirectWithNormalizedIDF(t *testing.T) {
+	t.Run("isolation", func(t *testing.T) {
+		output, err := Score(goldenWindow(obs("mirror_drop_server_to_admin", 2.1715)))
+		if err != nil {
+			t.Fatalf("Score: %v", err)
+		}
+		if !output.FloorApplied || output.Band != BandSendDirect || output.FloorFamily != "isolation_breach" {
+			t.Fatalf("isolation = %+v, want send_direct isolation floor", output)
+		}
+	})
+	for _, id := range []string{"service_down", "always_on_silent", "config_sync_failure"} {
+		t.Run("availability "+id, func(t *testing.T) {
+			output, err := Score(goldenWindow(obs(id, 1)))
+			if err != nil {
+				t.Fatalf("Score: %v", err)
+			}
+			if !output.FloorApplied || output.Band != BandSendDirect || output.FloorFamily != "availability" {
+				t.Fatalf("availability %s = %+v, want send_direct availability floor", id, output)
 			}
 		})
 	}

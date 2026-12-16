@@ -56,6 +56,9 @@ func TestConfigValidationFailures(t *testing.T) {
 		{name: "missing scale", mutate: func(c *Config) { delete(c.Scales, "rx_spike") }},
 		{name: "unknown scale", mutate: func(c *Config) { c.Scales["bogus"] = 1 }},
 		{name: "non-positive scale", mutate: func(c *Config) { c.Scales["rx_spike"] = 0 }},
+		{name: "group for unknown signal", mutate: func(c *Config) { c.Groups["bogus"] = "endpoint_churn" }},
+		{name: "invalid group name", mutate: func(c *Config) { c.Groups["endpoint_changes"] = "bad group" }},
+		{name: "empty group name", mutate: func(c *Config) { c.Groups["rx_spike"] = "" }},
 		{name: "zero idf floor", mutate: func(c *Config) { c.IDFFloorUncalibrated = 0 }},
 		{name: "NaN idf floor", mutate: func(c *Config) { c.IDFFloorUncalibrated = math.NaN() }},
 		{name: "infinite idf floor", mutate: func(c *Config) { c.IDFFloorUncalibrated = math.Inf(1) }},
@@ -100,5 +103,24 @@ func TestLoadConfigRejectsDuplicateJSONKeys(t *testing.T) {
 	_, err := LoadConfig([]byte(modified))
 	if err == nil || !strings.Contains(err.Error(), "duplicate") {
 		t.Fatalf("LoadConfig duplicate scales key error = %v, want duplicate error", err)
+	}
+}
+
+func TestDefaultGroups(t *testing.T) {
+	cfg, err := DefaultConfig()
+	if err != nil {
+		t.Fatalf("DefaultConfig: %v", err)
+	}
+	if len(cfg.Groups) != 2 || cfg.Groups["endpoint_changes"] != "endpoint_churn" || cfg.Groups["new_endpoint"] != "endpoint_churn" {
+		t.Fatalf("groups = %v, want endpoint_churn on endpoint_changes and new_endpoint only", cfg.Groups)
+	}
+	// DefaultConfig returns a copy: mutating Groups must not affect the next load.
+	cfg.Groups["endpoint_changes"] = "mutated"
+	again, err := DefaultConfig()
+	if err != nil {
+		t.Fatalf("DefaultConfig second: %v", err)
+	}
+	if again.Groups["endpoint_changes"] != "endpoint_churn" {
+		t.Fatalf("default groups leaked mutation: %v", again.Groups)
 	}
 }
