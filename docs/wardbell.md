@@ -123,13 +123,24 @@ Placeholder family weights `W_f` (sum 100):
 For each signal `s` in family `f`:
 
 - `idf_s = ln(1 + N / (1 + n_s))`, where `N = baseline_windows` and
-  `n_s = fires_in_baseline`. When `N` is 0 (no usable history), signals that
-  belong to a floor use the placeholder `idf_floor_uncalibrated` (1.0) instead,
-  so their `x` stays above 0 and the floor still sends; other signals keep
+  `n_s = fires_in_baseline`.
+- `idf_norm_s = idf_s / ln(1 + N)`, in `[0, 1]`. Every `x_f` contribution uses
+  `idf_norm_s`; the raw `idf_s` is kept in the output for reference. When `N` is
+  0 (no usable history), signals that belong to a floor use the placeholder
+  `idf_floor_uncalibrated` (1.0) as their `idf_norm`, so their `x` stays above 0
+  and the floor still sends; other signals keep `idf_norm_s = 0` and raw
   `idf_s = 0`. The output is then marked `uncalibrated`.
 - `intensity_s = clamp((value - baseline_median) / scale_s, 0, 1)`, where
   `scale_s` is the per-signal placeholder scale from the config.
-- `x_f = sum(idf_s * intensity_s)` over the observed signals in `f`.
+- Correlation groups: a signal may have an optional placeholder `group` in the
+  config. Inside a family, signals in the same group contribute
+  `max(idf_norm_s * intensity_s)` once; signals without a group are their own
+  group. The default config sets `endpoint_churn` on `endpoint_changes` and
+  `new_endpoint`, because both come from the same counter. No other signal has
+  a group.
+- `x_f = sum over effective groups in f of max(idf_norm_s * intensity_s)`, so
+  `x_f` is the sum of one maximum per group and a single ungrouped signal
+  contributes at most 1 before saturation.
 - `sat_f = x_f / (x_f + k)` with placeholder `k = 1.2`.
 - `score = sum(W_f * sat_f)` over the families.
 
@@ -155,15 +166,21 @@ sample and one family stays at low confidence.
 
 Repeated observations of the same signal ID are allowed. Each observation is
 scored with its own `Value`, `BaselineMedian`, `FiresInBaseline` and
-`BaselineWindows`, and the `idf * intensity` products are summed before
-saturation, so repeated observations approach the family weight but never reach
-it. Input order does not matter: within a signal ID observations are ordered by
-`Value`, then `BaselineMedian`, then `FiresInBaseline`, then `BaselineWindows`,
-all ascending, which is the tie-break for the output signal list. Output is
-deterministic JSON: score, confidence, band, floor_applied, families (each with
-id, x, score and per-signal id, idf, intensity in signal-ID order then the
-observation order above) and the applied filters. There are no maps in the
-output, so the same input gives byte-identical JSON.
+`BaselineWindows`, and its `idf_norm * intensity` product contributes to its
+group maximum. Signals without a group are own groups, so repeated observations
+of one ungrouped signal contribute their maximum once, while different groups
+add and remain capped below the family weight by saturation. Input order does
+not matter: within a signal ID observations are ordered by `Value`, then
+`BaselineMedian`, then `FiresInBaseline`, then `BaselineWindows`, all ascending,
+which is the tie-break for the output signal list. Output is deterministic JSON:
+score, confidence, uncalibrated, band, floor_applied, floor_family when a floor
+fired, families (each with id, x, score and per-signal id, idf, idf_norm,
+intensity, group in signal-ID order then the observation order above) and the
+applied filters. There are no maps in the output, so the same input gives
+byte-identical JSON. The `wardbell once` dry-run JSON additionally lists the
+contributing families and signals with value, baseline_median, idf, idf_norm,
+intensity and group, plus floor_family and uncalibrated; it contains IDs and
+numbers only, never peer names or IPs.
 
 The baseline window count `N` is computed from the service window as
 `7d / WARDBELL_WINDOW` (2016 at 5m, 672 at 15m, 336 at 30m) and the baseline
@@ -192,9 +209,11 @@ zero or unavailable history from silencing the floor signals while keeping other
 families quiet.
 
 Placeholder constants, all in `backend/src/wardbell/config.json` unless noted:
-family weights (35/20/20/10/10/5), per-signal scales, `saturation_k` 1.2, bands
-15 and 40, both floors, `idf_floor_uncalibrated` 1.0, and confidence constants
-(300 s, 4, 12, 3 and weights 0.3/0.2/0.2/0.3). `queries.json` holds placeholder
+family weights (35/20/20/10/10/5), per-signal scales, optional correlation
+`groups` (`endpoint_churn` on `endpoint_changes` and `new_endpoint`),
+`saturation_k` 1.2, bands 15 and 40, both floors, `idf_floor_uncalibrated` 1.0
+(an `idf_norm` value), and confidence constants (300 s, 4, 12, 3 and weights
+0.3/0.2/0.2/0.3). `queries.json` holds placeholder
 PromQL, firing thresholds, the 7d baseline span, the `history_job` placeholder
 (`openward`) and the history query. Alert thresholds in
 `observability/prometheus/rules/openward.rules.yml` are placeholders too. The
@@ -259,6 +278,27 @@ Labels come from fault injection on my own server, so no label is generated by a
 | Laptop goes to sleep | benign |
 | Brief blip that heals itself | benign |
 | Planned maintenance window | benign |
+
+Synthetic replay bands before and after the `idf_norm` and correlation-group
+change (weights, scales and thresholds were not retuned):
+
+| Scenario | Old band (score) | New band (score) |
+|---|---|---|
+| A server pings a user device | `send_direct` (29.86) | `send_direct` (19.53) |
+| Port scan from a guest or employee peer | `grey` (15.87) | `ignore` (9.09) |
+| Stolen-key simulation | `grey` (17.67) | `ignore` (9.09) |
+| Tunnel or service down | `send_direct` (8.74) | `send_direct` (6.02) |
+| Large legitimate download | `ignore` (8.47) | `ignore` (5.46) |
+| Laptop goes to sleep | `ignore` (0.00) | `ignore` (0.00) |
+| Brief blip that heals itself | `ignore` (4.42) | `ignore` (3.12) |
+| Planned maintenance window | `ignore` (0.00) | `ignore` (0.00) |
+
+The floor scenarios still send. The replay gate now fails because
+`port_scan_guest_or_employee` and `stolen_key_new_endpoint` are real but land in
+`ignore`; this is a calibration finding, not fixed by retuning any weight, scale
+or threshold. The golden baseline was regenerated with `-update`, and the two
+failing gate assertions are left visible until the owner decides how to
+calibrate identity and lateral.
 
 The synthetic trace format is JSON Lines, one record per scenario with
 `synthetic`, `scenario`, `label` and `window`. Each window carries
