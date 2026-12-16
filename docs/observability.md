@@ -200,6 +200,27 @@ alertmanager_notifications_total{integration="email"} 1
 alertmanager_notifications_failed_total{integration="email"} 0
 ```
 
+## Alert routing
+
+The rendered Alertmanager route keeps `email` as the default receiver and
+evaluates these sub-routes in order; first match wins and no route continues:
+
+| Sub-route matcher | Receiver | Examples |
+|---|---|---|
+| `alertname=~"Wardbell.*"` | email | `Wardbell` and `WardbellSelfFailure` alerts |
+| `severity="critical"` | email | critical `OpenWardServiceDown` alerts |
+| `signal="spike"` | `null` | `OpenWardTrafficSpike` and other spike alerts |
+| default | email | `OpenWardNewEndpoint`, `OpenWardLateralAttempts`, host warnings |
+
+The `null` receiver has no configuration, and nothing else is silenced. The
+smoke test asserts these routes with `amtool config routes test`; if an image
+lacks `amtool`, it checks the live routing config through `/api/v2/status`
+instead.
+
+Trade-off: spike alone no longer sends email until Wardbell is calibrated; spike
+alerts remain visible in Alertmanager and Grafana. `OpenWardNewEndpoint` and
+`OpenWardLateralAttempts` still send directly.
+
 ## Grafana
 
 With the default loopback bind, open an SSH tunnel over the VPN and browse to the
