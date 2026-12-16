@@ -134,15 +134,20 @@ For each signal `s` in family `f`:
   `idf_s = 0`. The output is then marked `uncalibrated`.
 - `intensity_s = clamp((value - baseline_median) / scale_s, 0, 1)`, where
   `scale_s` is the per-signal placeholder scale from the config.
+- For each distinct signal ID `s`, `x_s = sum over its observations of
+  idf_norm * intensity`, where every observation uses its own `Value`,
+  `BaselineMedian`, `FiresInBaseline` and `BaselineWindows`. Repeated
+  observations of one signal ID add; input order does not matter.
 - Correlation groups: a signal may have an optional placeholder `group` in the
-  config. Inside a family, signals in the same group contribute
-  `max(idf_norm_s * intensity_s)` once; signals without a group are their own
-  group. The default config sets `endpoint_churn` on `endpoint_changes` and
-  `new_endpoint`, because both come from the same counter. No other signal has
-  a group.
-- `x_f = sum over effective groups in f of max(idf_norm_s * intensity_s)`, so
-  `x_f` is the sum of one maximum per group and a single ungrouped signal
-  contributes at most 1 before saturation.
+  config. Inside a family, signals with the same group contribute
+  `max(x_s)` once across the different signal IDs in that group; signals
+  without a group are their own group. The group maximum applies only across
+  different signal IDs, never across observations of the same ID. The default
+  config sets `endpoint_churn` on `endpoint_changes` and `new_endpoint`, because
+  both come from the same counter. No other signal has a group.
+- `x_f = sum over effective groups in f of max(x_s)`, so `x_f` is the sum of one
+  maximum per group. A single observation of an ungrouped signal contributes at
+  most 1 before saturation, while repeated observations of that signal add.
 - `sat_f = x_f / (x_f + k)` with placeholder `k = 1.2`.
 - `score = sum(W_f * sat_f)` over the families.
 
@@ -166,15 +171,16 @@ fired / 3 (weight 0.3). Peers involved is the maximum per-family count, which is
 also the number of per-window peer refs. A single short blip with one peer, one
 sample and one family stays at low confidence.
 
-Repeated observations of the same signal ID are allowed. Each observation is
-scored with its own `Value`, `BaselineMedian`, `FiresInBaseline` and
-`BaselineWindows`, and its `idf_norm * intensity` product contributes to its
-group maximum. Signals without a group are own groups, so repeated observations
-of one ungrouped signal contribute their maximum once, while different groups
-add and remain capped below the family weight by saturation. Input order does
-not matter: within a signal ID observations are ordered by `Value`, then
-`BaselineMedian`, then `FiresInBaseline`, then `BaselineWindows`, all ascending,
-which is the tie-break for the output signal list. Output is deterministic JSON:
+Repeated observations of the same signal ID are allowed and are summed for that
+signal ID. Each observation is scored with its own `Value`, `BaselineMedian`,
+`FiresInBaseline` and `BaselineWindows`; the resulting `idf_norm * intensity`
+products add to `x_s`. Signals without a group are own groups, so repeated
+observations of one ungrouped signal add and approach, but never reach, the
+family weight through saturation; different signals in the same group compete by
+`max(x_s)`, and different groups add. Input order does not matter: within a
+signal ID observations are ordered by `Value`, then `BaselineMedian`, then
+`FiresInBaseline`, then `BaselineWindows`, all ascending, which is the tie-break
+for the output signal list. Output is deterministic JSON:
 score, confidence, uncalibrated, band, floor_applied, floor_family when a floor
 fired, families (each with id, x, score and per-signal id, idf, idf_norm,
 intensity, group in signal-ID order then the observation order above) and the
@@ -315,8 +321,10 @@ No weight, scale or threshold was retuned.
 ### Known gaps
 
 A lone endpoint change or a lone lateral rule drop does not reach `grey` with
-normalized `idf`: one ungrouped signal (or one endpoint group) at `idf_norm` 1
-and intensity 1 gives `x = 1`, saturation `1/(1+1.2)`, and `20 * 0.4545 = 9.09`.
+normalized `idf`: a lone observation of one ungrouped signal (or one observation
+of each endpoint signal in the `endpoint_churn` group, whose signal totals are
+both 1) at `idf_norm` 1 and intensity 1 gives `x_s = 1`, group maximum `x = 1`,
+saturation `1/(1+1.2)`, and `20 * 0.4545 = 9.09`.
 This is unvalidated with real traffic. Calibration needs real labeled traces,
 not retuned placeholders. The two synthetic scenarios are currently known gaps:
 
