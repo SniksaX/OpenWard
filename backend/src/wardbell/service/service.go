@@ -267,6 +267,8 @@ type DryRunSignal struct {
 	BaselineMedian float64 `json:"baseline_median"`
 	Idf            float64 `json:"idf"`
 	Intensity      float64 `json:"intensity"`
+	IDFNorm        float64 `json:"idf_norm"`
+	Group          string  `json:"group"`
 }
 
 // Service is one Wardbell gate instance.
@@ -815,7 +817,7 @@ func (s *Service) runVerifier(ctx context.Context, ev evaluation) (string, *ward
 
 // contributingFamilies lists the families and observations that actually
 // contributed to the score: families with x > 0 and signals with a positive
-// idf * intensity. Raw observations are paired with scored signals in the
+// idf_norm * intensity. Raw observations are paired with scored signals in the
 // scorer's deterministic order.
 func contributingFamilies(window wardbell.Window, output wardbell.Output) []DryRunFamily {
 	observations := wardbell.SortedObservations(window)
@@ -834,7 +836,7 @@ func contributingFamilies(window wardbell.Window, output wardbell.Output) []DryR
 				raw = raws[position]
 				index[scored.ID] = position + 1
 			}
-			if scored.Idf*scored.Intensity <= 0 {
+			if scored.IDFNorm*scored.Intensity <= 0 {
 				continue
 			}
 			entry.Signals = append(entry.Signals, DryRunSignal{
@@ -843,6 +845,8 @@ func contributingFamilies(window wardbell.Window, output wardbell.Output) []DryR
 				BaselineMedian: raw.BaselineMedian,
 				Idf:            scored.Idf,
 				Intensity:      scored.Intensity,
+				IDFNorm:        scored.IDFNorm,
+				Group:          scored.Group,
 			})
 		}
 		if len(entry.Signals) == 0 {

@@ -59,7 +59,10 @@ type Config struct {
 	Weights      map[string]float64  `json:"weights"`
 	Families     map[string][]string `json:"families"`
 	Scales       map[string]float64  `json:"scales"`
-	SaturationK  float64             `json:"saturation_k"`
+	// Groups optionally maps a signal ID to a correlation group. Signals in
+	// the same group contribute max(idf_norm*intensity) once inside a family.
+	Groups      map[string]string `json:"groups,omitempty"`
+	SaturationK float64           `json:"saturation_k"`
 	// IDFFloorUncalibrated is the placeholder idf for floor signals when the
 	// baseline history is unavailable.
 	IDFFloorUncalibrated float64          `json:"idf_floor_uncalibrated"`
@@ -100,13 +103,17 @@ func cloneConfig(c Config) Config {
 	for key, value := range c.Scales {
 		out.Scales[key] = value
 	}
+	out.Groups = make(map[string]string, len(c.Groups))
+	for key, value := range c.Groups {
+		out.Groups[key] = value
+	}
 	out.Floors = append([]Floor(nil), c.Floors...)
 	return out
 }
 
 // LoadConfig decodes strict JSON and validates the configuration.
 func LoadConfig(data []byte) (Config, error) {
-	if err := rejectDuplicateKeys(data, "scales", "families", "weights"); err != nil {
+	if err := rejectDuplicateKeys(data, "scales", "families", "weights", "groups"); err != nil {
 		return Config{}, err
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -194,6 +201,14 @@ func (c Config) Validate() error {
 			return fmt.Errorf("wardbell: scale for unknown signal %q", signal)
 		}
 	}
+	for signal, group := range c.Groups {
+		if _, ok := signals[signal]; !ok {
+			return fmt.Errorf("wardbell: group for unknown signal %q", signal)
+		}
+		if !validGroupName(group) {
+			return fmt.Errorf("wardbell: invalid group %q for signal %q", group, signal)
+		}
+	}
 
 	if math.IsNaN(c.SaturationK) || math.IsInf(c.SaturationK, 0) || c.SaturationK <= 0 {
 		return errors.New("wardbell: saturation_k must be positive")
@@ -279,4 +294,19 @@ func (c Config) Validate() error {
 		return fmt.Errorf("wardbell: confidence weights must sum to 1, got %v", confidenceWeightSum)
 	}
 	return nil
+}
+
+// validGroupName accepts the placeholder correlation group names.
+func validGroupName(group string) bool {
+	if group == "" || len(group) > 64 {
+		return false
+	}
+	for _, r := range group {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
 }

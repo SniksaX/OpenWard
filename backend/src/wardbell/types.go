@@ -37,6 +37,8 @@ type SignalScore struct {
 	ID        string  `json:"id"`
 	Idf       float64 `json:"idf"`
 	Intensity float64 `json:"intensity"`
+	IDFNorm   float64 `json:"idf_norm"`
+	Group     string  `json:"group"`
 }
 
 // FamilyScore is the scored form of one family.

@@ -78,6 +78,10 @@
     "conntrack_high": 0.2,
     "fds_high": 0.2
   },
+  "groups": {
+    "endpoint_changes": "endpoint_churn",
+    "new_endpoint": "endpoint_churn"
+  },
   "saturation_k": 1.2,
   "idf_floor_uncalibrated": 1.0,
   "bands": {
