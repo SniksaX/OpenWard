@@ -282,9 +282,14 @@ func TestSaturationStaysBelowFamilyWeight(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DefaultConfig: %v", err)
 	}
-	signals := make([]Signal, 0, len(cfg.Families["lateral"]))
+	// With normalized idf, one observation per signal reaches only x = 5; a
+	// large repeat count per signal is needed to approach the family weight.
+	const repeats = 100
+	signals := make([]Signal, 0, len(cfg.Families["lateral"])*repeats)
 	for _, id := range cfg.Families["lateral"] {
-		signals = append(signals, obs(id, 1000000))
+		for i := 0; i < repeats; i++ {
+			signals = append(signals, obs(id, 1000000))
+		}
 	}
 	output, err := cfg.Score(goldenWindow(signals...))
 	if err != nil {
@@ -295,8 +300,8 @@ func TestSaturationStaysBelowFamilyWeight(t *testing.T) {
 			if family.Score >= cfg.Weights["lateral"] {
 				t.Fatalf("lateral family score = %v, must stay below weight %v", family.Score, cfg.Weights["lateral"])
 			}
-			if family.Score <= cfg.Weights["lateral"]*0.75 {
-				t.Fatalf("lateral family score = %v, want substantial saturation", family.Score)
+			if family.Score <= cfg.Weights["lateral"]*0.9 {
+				t.Fatalf("lateral family score = %v, want near saturation", family.Score)
 			}
 		}
 	}
@@ -469,7 +474,7 @@ func TestAvailabilityFloorIsRestricted(t *testing.T) {
 
 func TestRepeatedObservationSaturation(t *testing.T) {
 	observation := obs("lateral_drop_guest_to_all", 1000000)
-	base := -1.0
+	previous := -1.0
 	for _, count := range []int{1, 10, 100} {
 		signals := make([]Signal, 0, count)
 		for i := 0; i < count; i++ {
@@ -480,18 +485,16 @@ func TestRepeatedObservationSaturation(t *testing.T) {
 			t.Fatalf("Score(count=%d): %v", count, err)
 		}
 		lateral := familyByName(t, output, "lateral")
-		if base < 0 {
-			base = lateral.Score
-		}
-		if math.Abs(lateral.Score-base) > 1e-9 {
-			t.Fatalf("lateral score at %d repeats = %v, want %v: one signal group contributes its max once", count, lateral.Score, base)
+		if lateral.Score <= previous {
+			t.Fatalf("lateral score at %d repeats = %v, want above %v", count, lateral.Score, previous)
 		}
 		if lateral.Score >= 20 {
-			t.Fatalf("lateral score = %v, must stay below weight 20", lateral.Score)
+			t.Fatalf("lateral score at %d repeats = %v, must stay below weight 20", count, lateral.Score)
 		}
-		if lateral.X > 1 {
-			t.Fatalf("lateral x = %v, want at most 1 for one signal group", lateral.X)
-		}
+		previous = lateral.Score
+	}
+	if previous <= 20*0.9 {
+		t.Fatalf("lateral score at 100 repeats = %v, want near saturation", previous)
 	}
 }
 
@@ -545,9 +548,11 @@ func TestSleepingLaptopsElsewhereDoNotExcuseIdentity(t *testing.T) {
 	}
 }
 
-func TestRepeatedObservationUsesGroupMaximum(t *testing.T) {
+func TestRepeatedObservationUsesEachObservation(t *testing.T) {
 	first := Signal{ID: "lateral_drop_guest_to_all", Value: 6.2972, BaselineMedian: 0, FiresInBaseline: 0, BaselineWindows: 99}
 	second := Signal{ID: "lateral_drop_guest_to_all", Value: 1, BaselineMedian: 0, FiresInBaseline: 0, BaselineWindows: 99}
+	wantX := 0.62972 + 0.1
+
 	distinct, err := Score(goldenWindow(first, second))
 	if err != nil {
 		t.Fatalf("Score distinct: %v", err)
@@ -556,11 +561,11 @@ func TestRepeatedObservationUsesGroupMaximum(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Score same: %v", err)
 	}
-	if math.Abs(familyX(t, distinct, "lateral")-0.62972) > 1e-9 {
-		t.Fatalf("distinct x = %v, want group max 0.62972", familyX(t, distinct, "lateral"))
+	if math.Abs(familyX(t, distinct, "lateral")-wantX) > 1e-9 {
+		t.Fatalf("distinct x = %v, want %v", familyX(t, distinct, "lateral"), wantX)
 	}
-	if math.Abs(distinct.Score-same.Score) > 1e-9 {
-		t.Fatalf("one group must contribute its max once: distinct=%v same=%v", distinct.Score, same.Score)
+	if math.Abs(distinct.Score-same.Score) < 1e-9 {
+		t.Fatalf("different observations must score differently from the same observation twice: %v", distinct.Score)
 	}
 	lateral := familyByName(t, distinct, "lateral")
 	if len(lateral.Signals) != 2 {
@@ -580,8 +585,8 @@ func TestRepeatedObservationUsesGroupMaximum(t *testing.T) {
 }
 
 func TestRepeatedObservationUsesEachBaseline(t *testing.T) {
-	a := Signal{ID: "lateral_drop_guest_to_all", Value: 5, BaselineMedian: 0, FiresInBaseline: 0, BaselineWindows: 99}
-	b := Signal{ID: "lateral_drop_guest_to_all", Value: 10, BaselineMedian: 2, FiresInBaseline: 50, BaselineWindows: 99}
+	a := Signal{ID: "lateral_drop_guest_to_all", Value: 10, BaselineMedian: 0, FiresInBaseline: 0, BaselineWindows: 99}
+	b := Signal{ID: "lateral_drop_guest_to_all", Value: 10, BaselineMedian: 5, FiresInBaseline: 50, BaselineWindows: 99}
 	output, err := Score(goldenWindow(a, b))
 	if err != nil {
 		t.Fatalf("Score: %v", err)
@@ -590,11 +595,9 @@ func TestRepeatedObservationUsesEachBaseline(t *testing.T) {
 	idfNormA := idfA / math.Log(100)
 	idfB := math.Log(1 + 99.0/51.0)
 	idfNormB := idfB / math.Log(100)
-	workA := idfNormA * 0.5
-	workB := idfNormB * 0.8
-	wantX := math.Max(workA, workB)
+	wantX := idfNormA*1 + idfNormB*0.5
 	if math.Abs(familyX(t, output, "lateral")-wantX) > 1e-9 {
-		t.Fatalf("x = %v, want max group contribution %v", familyX(t, output, "lateral"), wantX)
+		t.Fatalf("x = %v, want %v", familyX(t, output, "lateral"), wantX)
 	}
 	lateral := familyByName(t, output, "lateral")
 	if len(lateral.Signals) != 2 || math.Abs(lateral.Signals[0].Idf-idfA) > 1e-9 || math.Abs(lateral.Signals[1].Idf-idfB) > 1e-9 {
