@@ -319,6 +319,7 @@ func TestTickSendDirectPostsAlert(t *testing.T) {
 func TestTickGreyFailsOpen(t *testing.T) {
 	svc, prom, am, queries, _ := newFixtures(t)
 	prom.setSignal(queries, "lateral_drop_guest_to_all", "value", "10")
+	prom.setSignal(queries, "endpoint_changes", "value", "2")
 
 	decision, err := svc.Tick(context.Background())
 	if err != nil {
@@ -443,6 +444,7 @@ func TestShadowNeverSuppresses(t *testing.T) {
 	suppress := []byte(`{"decision":"suppress","reason_code":"transient_blip","confidence":0.9}`)
 	promServer, prom, queries := newFakePrometheus(t)
 	prom.setSignal(queries, "lateral_drop_guest_to_all", "value", "10")
+	prom.setSignal(queries, "endpoint_changes", "value", "2")
 	amServer, am := newFakeAlertmanager(t)
 	clock := &testClock{now: time.Unix(1700000000, 0)}
 	svc := newTestService(t, promServer.URL, amServer.URL, clock, func(c *Config) {
@@ -1046,8 +1048,8 @@ func TestOnceUncalibratedIncludesFloorAndSignalDetails(t *testing.T) {
 		t.Fatalf("families = %+v, want availability with one signal", decision.Families)
 	}
 	signal := decision.Families[0].Signals[0]
-	if signal.ID != "service_down" || signal.Value != 1 || signal.Idf != 1.0 || signal.Intensity != 1 {
-		t.Fatalf("signal = %+v, want service_down with uncalibrated idf 1.0", signal)
+	if signal.ID != "service_down" || signal.Value != 1 || signal.Idf != 0 || signal.IDFNorm != 1.0 || signal.Intensity != 1 {
+		t.Fatalf("signal = %+v, want service_down with uncalibrated idf_norm 1.0 and raw idf 0", signal)
 	}
 	if am.count() != 0 {
 		t.Fatalf("once posted %d alerts", am.count())
@@ -1153,6 +1155,78 @@ func TestHistoryFailureAlertErrorRecoveryAndZero(t *testing.T) {
 		}
 		if alert := am.last(t); alert.Labels["alertname"] != "Wardbell" {
 			t.Fatalf("alert labels = %v, want normal Wardbell alert", alert.Labels)
+		}
+	})
+}
+
+func TestOnceIncludesContributingSignals(t *testing.T) {
+	t.Run("send_direct", func(t *testing.T) {
+		svc, prom, am, queries, _ := newFixtures(t)
+		prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+		decision, err := svc.Once(context.Background())
+		if err != nil {
+			t.Fatalf("Once: %v", err)
+		}
+		if decision.FloorFamily != "isolation_breach" || !decision.FloorApplied || decision.Uncalibrated {
+			t.Fatalf("decision = %+v, want calibrated isolation floor", decision)
+		}
+		if len(decision.Families) != 1 || decision.Families[0].ID != "isolation_breach" {
+			t.Fatalf("families = %+v, want one isolation family", decision.Families)
+		}
+		if len(decision.Families[0].Signals) != 1 {
+			t.Fatalf("signals = %+v, want one mirror signal", decision.Families[0].Signals)
+		}
+		signal := decision.Families[0].Signals[0]
+		if signal.ID != "mirror_drop_server_to_admin" || signal.Value != 5 || signal.BaselineMedian != 0 || signal.Intensity != 1 || signal.Group != "mirror_drop_server_to_admin" {
+			t.Fatalf("signal = %+v", signal)
+		}
+		if signal.Idf <= 0 || signal.IDFNorm != 1 {
+			t.Fatalf("idf = %v idf_norm = %v, want positive raw idf and normalized 1", signal.Idf, signal.IDFNorm)
+		}
+		if am.count() != 0 {
+			t.Fatalf("once posted %d alerts", am.count())
+		}
+	})
+
+	t.Run("endpoint group", func(t *testing.T) {
+		svc, prom, _, queries, _ := newFixtures(t)
+		prom.setSignal(queries, "endpoint_changes", "value", "4")
+		prom.setSignal(queries, "new_endpoint", "value", "1")
+		decision, err := svc.Once(context.Background())
+		if err != nil {
+			t.Fatalf("Once: %v", err)
+		}
+		if decision.Band != wardbell.BandIgnore || decision.FloorApplied || len(decision.Families) != 1 {
+			t.Fatalf("decision = %+v, want ignore with identity family", decision)
+		}
+		identity := decision.Families[0]
+		if identity.ID != "identity" || identity.X != 1 {
+			t.Fatalf("identity = %+v, want x 1 from the endpoint_churn group max", identity)
+		}
+		if len(identity.Signals) != 2 {
+			t.Fatalf("signals = %+v, want both endpoint observations", identity.Signals)
+		}
+		for _, signal := range identity.Signals {
+			if signal.Group != "endpoint_churn" || signal.IDFNorm != 1 || signal.Idf <= 0 {
+				t.Fatalf("signal = %+v, want endpoint_churn group and normalized idf", signal)
+			}
+		}
+	})
+
+	t.Run("uncalibrated floor", func(t *testing.T) {
+		svc, prom, _, queries, _ := newFixtures(t)
+		prom.setHistory(queries, "0")
+		prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+		decision, err := svc.Once(context.Background())
+		if err != nil {
+			t.Fatalf("Once: %v", err)
+		}
+		if !decision.Uncalibrated || decision.FloorFamily != "isolation_breach" || decision.Band != wardbell.BandSendDirect {
+			t.Fatalf("decision = %+v, want uncalibrated isolation send_direct", decision)
+		}
+		signal := decision.Families[0].Signals[0]
+		if signal.Idf != 0 || signal.IDFNorm != 1 || signal.Group != "mirror_drop_server_to_admin" {
+			t.Fatalf("signal = %+v, want raw idf 0 and idf_norm floor 1", signal)
 		}
 	})
 }

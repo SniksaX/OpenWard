@@ -252,22 +252,11 @@ type Decision struct {
 }
 
 // DryRunFamily is one contributing family in the JSON printed by "once".
-type DryRunFamily struct {
-	ID      string         `json:"id"`
-	X       float64        `json:"x"`
-	Score   float64        `json:"score"`
-	Signals []DryRunSignal `json:"signals"`
-}
+type DryRunFamily = wardbell.FamilyBreakdown
 
 // DryRunSignal is one contributing signal observation in the JSON printed by
 // "once". It carries only IDs and numbers, never a peer name or IP.
-type DryRunSignal struct {
-	ID             string  `json:"id"`
-	Value          float64 `json:"value"`
-	BaselineMedian float64 `json:"baseline_median"`
-	Idf            float64 `json:"idf"`
-	Intensity      float64 `json:"intensity"`
-}
+type DryRunSignal = wardbell.SignalBreakdown
 
 // Service is one Wardbell gate instance.
 type Service struct {
@@ -355,7 +344,7 @@ func (s *Service) Once(ctx context.Context) (Decision, error) {
 	decision.Uncalibrated = ev.output.Uncalibrated
 	decision.FloorApplied = ev.output.FloorApplied
 	decision.FloorFamily = ev.output.FloorFamily
-	decision.Families = contributingFamilies(ev.window, ev.output)
+	decision.Families = wardbell.ContributingBreakdown(ev.window, ev.output)
 	decision.HistoryFailure = ev.historyFailure
 	decision.TopFamily = topFamily(ev.output)
 	switch decision.Band {
@@ -811,46 +800,6 @@ func (s *Service) runVerifier(ctx context.Context, ev evaluation) (string, *ward
 	}
 	decision := decider.Decide(raw, err, timedOut)
 	return string(decision.Action), decision.Verdict, decision.Failure
-}
-
-// contributingFamilies lists the families and observations that actually
-// contributed to the score: families with x > 0 and signals with a positive
-// idf * intensity. Raw observations are paired with scored signals in the
-// scorer's deterministic order.
-func contributingFamilies(window wardbell.Window, output wardbell.Output) []DryRunFamily {
-	observations := wardbell.SortedObservations(window)
-	families := make([]DryRunFamily, 0, len(output.Families))
-	for _, family := range output.Families {
-		if family.X <= 0 {
-			continue
-		}
-		entry := DryRunFamily{ID: family.ID, X: family.X, Score: family.Score}
-		index := make(map[string]int, len(family.Signals))
-		for _, scored := range family.Signals {
-			raws := observations[scored.ID]
-			position := index[scored.ID]
-			raw := wardbell.Signal{}
-			if position < len(raws) {
-				raw = raws[position]
-				index[scored.ID] = position + 1
-			}
-			if scored.Idf*scored.Intensity <= 0 {
-				continue
-			}
-			entry.Signals = append(entry.Signals, DryRunSignal{
-				ID:             scored.ID,
-				Value:          raw.Value,
-				BaselineMedian: raw.BaselineMedian,
-				Idf:            scored.Idf,
-				Intensity:      scored.Intensity,
-			})
-		}
-		if len(entry.Signals) == 0 {
-			continue
-		}
-		families = append(families, entry)
-	}
-	return families
 }
 
 func topFamily(output wardbell.Output) string {

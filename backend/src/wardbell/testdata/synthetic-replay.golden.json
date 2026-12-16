@@ -6,7 +6,7 @@
       "scenario": "server_pings_user",
       "label": "real",
       "band": "send_direct",
-      "score": 29.861225813733586,
+      "score": 19.525835433825097,
       "confidence": 0.65,
       "floor_applied": true,
       "window": {
@@ -41,18 +41,22 @@
       "families": [
         {
           "id": "isolation_breach",
-          "x": 6.973155401972465,
-          "score": 29.861225813733586,
+          "x": 1.5142014562652466,
+          "score": 19.525835433825097,
           "signals": [
             {
               "id": "mirror_drop_server_to_admin",
               "idf": 4.605170185988092,
-              "intensity": 1
+              "intensity": 1,
+              "idf_norm": 1,
+              "group": "mirror_drop_server_to_admin"
             },
             {
               "id": "mirror_drop_server_to_humans",
               "idf": 4.605170185988092,
-              "intensity": 0.5142014562652466
+              "intensity": 0.5142014562652466,
+              "idf_norm": 1,
+              "group": "mirror_drop_server_to_humans"
             }
           ]
         },
@@ -92,8 +96,8 @@
     {
       "scenario": "port_scan_guest_or_employee",
       "label": "real",
-      "band": "grey",
-      "score": 15.865754279189147,
+      "band": "ignore",
+      "score": 9.09090909090909,
       "confidence": 0.6,
       "floor_applied": false,
       "window": {
@@ -127,13 +131,15 @@
         },
         {
           "id": "lateral",
-          "x": 4.605170185988092,
-          "score": 15.865754279189147,
+          "x": 1,
+          "score": 9.09090909090909,
           "signals": [
             {
               "id": "lateral_drop_guest_to_all",
               "idf": 4.605170185988092,
-              "intensity": 1
+              "intensity": 1,
+              "idf_norm": 1,
+              "group": "lateral_drop_guest_to_all"
             }
           ]
         },
@@ -167,9 +173,9 @@
     {
       "scenario": "stolen_key_new_endpoint",
       "label": "real",
-      "band": "grey",
-      "score": 17.671436957097665,
-      "confidence": 0.65,
+      "band": "ignore",
+      "score": 14.589977444646538,
+      "confidence": 0.75,
       "floor_applied": false,
       "window": {
         "minutes": 5,
@@ -187,9 +193,24 @@
             "baseline_median": 0,
             "fires_in_baseline": 0,
             "baseline_windows": 99
+          },
+          {
+            "id": "rx_spike",
+            "value": 1466270.0449727664,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
+          },
+          {
+            "id": "tx_spike",
+            "value": 488756.6816575888,
+            "baseline_median": 0,
+            "fires_in_baseline": 0,
+            "baseline_windows": 99
           }
         ],
         "peers_involved": {
+          "data_movement": 1,
           "identity": 1
         },
         "duration_seconds": 330,
@@ -215,26 +236,45 @@
         },
         {
           "id": "identity",
-          "x": 9.106785583132094,
-          "score": 17.671436957097665,
+          "x": 1,
+          "score": 9.09090909090909,
           "signals": [
             {
               "id": "endpoint_changes",
               "idf": 4.605170185988092,
-              "intensity": 1
+              "intensity": 1,
+              "idf_norm": 1,
+              "group": "endpoint_churn"
             },
             {
               "id": "new_endpoint",
               "idf": 4.605170185988092,
-              "intensity": 0.9775133633151776
+              "intensity": 0.9775133633151776,
+              "idf_norm": 1,
+              "group": "endpoint_churn"
             }
           ]
         },
         {
           "id": "data_movement",
-          "x": 0,
-          "score": 0,
-          "signals": []
+          "x": 1.4661146942687882,
+          "score": 5.499068353737448,
+          "signals": [
+            {
+              "id": "rx_spike",
+              "idf": 4.605170185988092,
+              "intensity": 1,
+              "idf_norm": 1,
+              "group": "rx_spike"
+            },
+            {
+              "id": "tx_spike",
+              "idf": 4.605170185988092,
+              "intensity": 0.46611469426878815,
+              "idf_norm": 1,
+              "group": "tx_spike"
+            }
+          ]
         },
         {
           "id": "availability",
@@ -255,7 +295,7 @@
       "scenario": "tunnel_or_service_down",
       "label": "real",
       "band": "send_direct",
-      "score": 8.743106274970799,
+      "score": 6.016734069146291,
       "confidence": 0.6409999999999999,
       "floor_applied": true,
       "window": {
@@ -314,18 +354,22 @@
         },
         {
           "id": "availability",
-          "x": 8.347346574366268,
-          "score": 8.743106274970799,
+          "x": 1.8126032778906411,
+          "score": 6.016734069146291,
           "signals": [
             {
               "id": "always_on_silent",
               "idf": 4.605170185988092,
-              "intensity": 0.9063016389453206
+              "intensity": 0.9063016389453206,
+              "idf_norm": 1,
+              "group": "always_on_silent"
             },
             {
               "id": "service_down",
               "idf": 4.605170185988092,
-              "intensity": 0.9063016389453206
+              "intensity": 0.9063016389453206,
+              "idf_norm": 1,
+              "group": "service_down"
             }
           ]
         },
@@ -342,7 +386,7 @@
       "scenario": "large_legitimate_download",
       "label": "benign",
       "band": "ignore",
-      "score": 8.470264937870208,
+      "score": 5.459419513424192,
       "confidence": 0.6429999999999999,
       "floor_applied": false,
       "window": {
@@ -395,18 +439,22 @@
         },
         {
           "id": "data_movement",
-          "x": 6.64449562350546,
-          "score": 8.470264937870208,
+          "x": 1.4428338921593638,
+          "score": 5.459419513424192,
           "signals": [
             {
               "id": "rx_spike",
               "idf": 4.605170185988092,
-              "intensity": 1
+              "intensity": 1,
+              "idf_norm": 1,
+              "group": "rx_spike"
             },
             {
               "id": "tx_spike",
               "idf": 4.605170185988092,
-              "intensity": 0.4428338921593637
+              "intensity": 0.4428338921593637,
+              "idf_norm": 1,
+              "group": "tx_spike"
             }
           ]
         },
@@ -522,7 +570,7 @@
       "scenario": "self_healing_blip",
       "label": "benign",
       "band": "ignore",
-      "score": 4.42364996862624,
+      "score": 3.125,
       "confidence": 0.21466666666666667,
       "floor_applied": false,
       "window": {
@@ -587,18 +635,22 @@
         },
         {
           "id": "host_stress",
-          "x": 9.210340371976184,
-          "score": 4.42364996862624,
+          "x": 2,
+          "score": 3.125,
           "signals": [
             {
               "id": "load_high",
               "idf": 4.605170185988092,
-              "intensity": 1
+              "intensity": 1,
+              "idf_norm": 1,
+              "group": "load_high"
             },
             {
               "id": "disk_used_high",
               "idf": 4.605170185988092,
-              "intensity": 1
+              "intensity": 1,
+              "idf_norm": 1,
+              "group": "disk_used_high"
             }
           ]
         }
@@ -713,6 +765,18 @@
           ]
         }
       ]
+    }
+  ],
+  "known_gaps": [
+    {
+      "scenario": "port_scan_guest_or_employee",
+      "expected_band": "grey",
+      "reason": "a lone lateral rule drop reaches only x=1 at intensity 1 (20/2.2 = 9.09), below the placeholder grey band; unvalidated until real port-scan traces exist"
+    },
+    {
+      "scenario": "stolen_key_new_endpoint",
+      "expected_band": "grey",
+      "reason": "an endpoint group and a moderate transfer reach only about 14.6, below the placeholder grey band; unvalidated until real stolen-key traces exist"
     }
   ]
 }

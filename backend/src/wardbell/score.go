@@ -36,9 +36,8 @@ func (c Config) Score(window Window) (Output, error) {
 	}
 
 	// Every observation is kept with its own Value, BaselineMedian,
-	// FiresInBaseline and BaselineWindows. Observations of one signal ID are
-	// sorted by signalObservationLess so the output does not depend on input
-	// order; they are summed per observation.
+	// FiresInBaseline and BaselineWindows, sorted by signalObservationLess so
+	// the output does not depend on input order.
 	observations := SortedObservations(window)
 
 	uncalibrated := false
@@ -113,21 +112,41 @@ func (c Config) Score(window Window) (Output, error) {
 	total := 0.0
 	familiesFired := 0
 	for _, family := range c.FamilyOrder {
-		x := 0.0
+		groupOrder := make([]string, 0, len(c.Families[family]))
+		groupMax := make(map[string]float64, len(c.Families[family]))
 		scores := make([]SignalScore, 0, len(c.Families[family]))
 		for _, id := range c.Families[family] {
 			if filtered[id] {
 				continue
 			}
+			group := c.Groups[id]
+			if group == "" {
+				group = id
+			}
+			// Observations of the same signal ID sum with their own baselines.
+			signalX := 0.0
 			for _, signal := range observations[id] {
-				idf := math.Log(1 + float64(signal.BaselineWindows)/(1+float64(signal.FiresInBaseline)))
+				idf := rawIDF(signal)
+				idfNorm := normalizedIDF(signal)
 				if signal.BaselineWindows == 0 && floorSignals[id] {
-					idf = c.IDFFloorUncalibrated
+					idfNorm = c.IDFFloorUncalibrated
 				}
 				intensity := clamp((signal.Value-signal.BaselineMedian)/c.Scales[id], 0, 1)
-				x += idf * intensity
-				scores = append(scores, SignalScore{ID: id, Idf: idf, Intensity: intensity})
+				signalX += idfNorm * intensity
+				scores = append(scores, SignalScore{ID: id, Idf: idf, Intensity: intensity, IDFNorm: idfNorm, Group: group})
 			}
+			// The group maximum applies only across different signal IDs that
+			// share a group; an ungrouped signal is its own group.
+			if _, ok := groupMax[group]; !ok {
+				groupOrder = append(groupOrder, group)
+			}
+			if signalX > groupMax[group] {
+				groupMax[group] = signalX
+			}
+		}
+		x := 0.0
+		for _, group := range groupOrder {
+			x += groupMax[group]
 		}
 		saturation := 0.0
 		if x > 0 {
@@ -154,7 +173,7 @@ FloorLoop:
 				for _, scored := range family.Signals {
 					for _, id := range floor.Signals {
 						if scored.ID == id {
-							floorX += scored.Idf * scored.Intensity
+							floorX += scored.IDFNorm * scored.Intensity
 							break
 						}
 					}
@@ -233,6 +252,24 @@ func (c Config) confidence(window Window, familiesFired int) float64 {
 		samples*c.Confidence.SamplesWeight +
 		families*c.Confidence.FamiliesWeight
 	return clamp(value, 0, 1)
+}
+
+// rawIDF is the unnormalized placeholder inverse document frequency.
+func rawIDF(signal Signal) float64 {
+	return math.Log(1 + float64(signal.BaselineWindows)/(1+float64(signal.FiresInBaseline)))
+}
+
+// normalizedIDF scales the placeholder idf into [0, 1] by ln(1 + N), so a
+// never-seen signal contributes at most 1 before intensity and grouping.
+func normalizedIDF(signal Signal) float64 {
+	if signal.BaselineWindows <= 0 {
+		return 0
+	}
+	denominator := math.Log(1 + float64(signal.BaselineWindows))
+	if denominator <= 0 {
+		return 0
+	}
+	return rawIDF(signal) / denominator
 }
 
 // SortedObservations groups window signals by ID in the deterministic order
