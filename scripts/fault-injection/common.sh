@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Shared helpers for Wardbell fault-injection scenarios. Every scenario is a
 # dry run unless --apply is given. The trap restores nginx if a run is
-# interrupted after it was stopped.
+# interrupted after it was stopped. During the post-scenario settle wait an
+# interrupt stops waiting and collects the trace instead.
 set -euo pipefail
 
 FAULT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -10,17 +11,28 @@ REPO_ROOT="$(cd "$FAULT_DIR/../.." && pwd)"
 APPLY=0
 LABEL=""
 DURATION=""
+SETTLE=""
 SCENARIO=""
 DEFAULT_LABEL=""
 DEFAULT_DURATION=""
 MAX_DURATION=""
+DEFAULT_SETTLE=""
+SETTLE_SECONDS=0
+SETTLING=0
+SETTLE_INTERRUPTED=0
+SETTLE_SLEEP_PID=""
 RUN_ID=""
 TMP_DIR=""
 START_ISO=""
 END_ISO=""
 START_EPOCH=""
 END_EPOCH=""
+COLLECT_UNTIL_ISO=""
+COLLECT_UNTIL_EPOCH=""
 RESTORE_NEEDED=0
+
+PREROLL_SECONDS=120
+SHORT_MANUAL_WINDOW_SECONDS=20
 
 PROMETHEUS_URL="${PROMETHEUS_URL:-http://127.0.0.1:9090}"
 PROM_STEP="15s"
@@ -48,9 +60,17 @@ require_cmd() {
 
 usage() {
   cat <<EOF
-usage: $0 [--apply] [--label real|benign] [--duration seconds]
-  Scenario: ${SCENARIO} (default label: ${DEFAULT_LABEL})
+usage: $0 [--apply] [--label real|benign] [--duration seconds] [--settle seconds]
+  Scenario: ${SCENARIO} (default label: ${DEFAULT_LABEL}, default settle: ${DEFAULT_SETTLE}s)
   Dry run by default. --apply performs the scenario action.
+  --settle waits that many seconds after the scenario end before collection.
+EOF
+}
+
+collect_only_usage() {
+  cat <<EOF
+usage: $0 --scenario NAME --label real|benign --start ISO --end ISO [--settle seconds]
+  Rebuild a run file for an event that already happened. Read-only toward the system.
 EOF
 }
 
@@ -59,6 +79,7 @@ setup_scenario() {
   DEFAULT_LABEL="$2"
   DEFAULT_DURATION="$3"
   MAX_DURATION="${4:-}"
+  DEFAULT_SETTLE="${5:-0}"
 }
 
 resolve_options() {
@@ -80,6 +101,13 @@ resolve_options() {
       fail "--duration must be at most ${MAX_DURATION}s"
     fi
   fi
+  if [[ -z "$SETTLE" ]]; then
+    SETTLE="$DEFAULT_SETTLE"
+  fi
+  if [[ ! "$SETTLE" =~ ^[0-9]+$ ]]; then
+    fail "--settle must be a non-negative integer"
+  fi
+  SETTLE_SECONDS="$SETTLE"
 }
 
 parse_args() {
@@ -107,6 +135,15 @@ parse_args() {
         DURATION="${1#*=}"
         shift
         ;;
+      --settle)
+        [[ $# -ge 2 ]] || fail "--settle needs a value"
+        SETTLE="$2"
+        shift 2
+        ;;
+      --settle=*)
+        SETTLE="${1#*=}"
+        shift
+        ;;
       -h|--help)
         usage
         exit 0
@@ -121,9 +158,22 @@ parse_args() {
 
 install_traps() {
   trap cleanup EXIT
-  trap 'restore_state; exit 130' INT
-  trap 'restore_state; exit 143' TERM
-  trap 'restore_state; exit 129' HUP
+  trap 'on_signal 130' INT
+  trap 'on_signal 143' TERM
+  trap 'on_signal 129' HUP
+}
+
+on_signal() {
+  local code="$1"
+  if (( SETTLING == 1 )); then
+    SETTLE_INTERRUPTED=1
+    if [[ -n "${SETTLE_SLEEP_PID:-}" ]]; then
+      kill "$SETTLE_SLEEP_PID" 2>/dev/null || true
+    fi
+    return 0
+  fi
+  restore_state
+  exit "$code"
 }
 
 cleanup() {
@@ -173,7 +223,7 @@ begin_run() {
     fail "openward is not active; refusing to run"
   fi
   RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-${SCENARIO}"
-  info "run id: $RUN_ID (scenario=$SCENARIO label=$LABEL apply=$APPLY)"
+  info "run id: $RUN_ID (scenario=$SCENARIO label=$LABEL apply=$APPLY settle=${SETTLE_SECONDS}s)"
 }
 
 record_start() {
@@ -186,6 +236,42 @@ record_end() {
   END_EPOCH="$(date -u +%s)"
 }
 
+record_collect_until() {
+  COLLECT_UNTIL_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  COLLECT_UNTIL_EPOCH="$(date -u +%s)"
+}
+
+# settle_wait waits after the scenario end so the sliding Wardbell window and
+# late resolution are captured. It prints the remaining time every 60 seconds.
+# INT, TERM or HUP during the wait stops waiting and lets collection continue.
+settle_wait() {
+  local remaining="$SETTLE_SECONDS"
+  local step
+  SETTLING=1
+  SETTLE_INTERRUPTED=0
+  if (( remaining > 0 )); then
+    info "settling for ${remaining}s after the scenario end (Ctrl-C to collect now)"
+  fi
+  while (( remaining > 0 && SETTLE_INTERRUPTED == 0 )); do
+    if (( remaining > 60 )); then
+      step=60
+    else
+      step="$remaining"
+    fi
+    info "settle remaining: ${remaining}s"
+    sleep "$step" &
+    SETTLE_SLEEP_PID=$!
+    wait "$SETTLE_SLEEP_PID" || true
+    SETTLE_SLEEP_PID=""
+    remaining=$((remaining - step))
+  done
+  SETTLING=0
+  if (( SETTLE_INTERRUPTED == 1 )); then
+    info "settle interrupted; collecting now"
+  fi
+  record_collect_until
+}
+
 wait_for_enter() {
   local prompt="$1"
   printf '%s' "$prompt"
@@ -194,11 +280,40 @@ wait_for_enter() {
   fi
 }
 
+# confirm_short_window returns 0 to keep a manual run whose window was too
+# short, and 1 to discard it.
+confirm_short_window() {
+  local elapsed="$1"
+  echo "WARNING: scenario window is ${elapsed}s (<${SHORT_MANUAL_WINDOW_SECONDS}s); no action was probably recorded." >&2
+  printf 'keep this run? [y/N] '
+  local answer=""
+  if ! read -r answer; then
+    answer=""
+  fi
+  case "$answer" in
+    y|Y|yes|YES) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+normalize_iso() {
+  local input="$1" epoch
+  [[ -n "$input" ]] || return 1
+  if [[ ! "$input" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$ ]]; then
+    return 1
+  fi
+  epoch="$(date -u -d "$input" +%s 2>/dev/null)" || return 1
+  date -u -d "@$epoch" +%Y-%m-%dT%H:%M:%SZ
+}
+
 # collect_trace writes ~/wardbell-runs/<run id>.json with the journal lines and
-# Prometheus query_range responses for the [start, end] window.
+# Prometheus query_range responses for [scenario_start - 120s, collect_until].
 collect_trace() {
   if [[ -z "$START_ISO" || -z "$END_ISO" ]]; then
     fail "collect_trace requires record_start and record_end"
+  fi
+  if [[ -z "$COLLECT_UNTIL_ISO" || -z "$COLLECT_UNTIL_EPOCH" ]]; then
+    fail "collect_trace requires collect_until; call settle_wait or collect_only"
   fi
   case "$PROMETHEUS_URL" in
     http://*|https://*) ;;
@@ -209,8 +324,12 @@ collect_trace() {
   require_cmd python3
   [[ -n "$TMP_DIR" && -d "$TMP_DIR" ]] || fail "missing temporary directory"
 
+  local query_start_epoch=$((START_EPOCH - PREROLL_SECONDS))
+  local query_start_iso
+  query_start_iso="$(date -u -d "@$query_start_epoch" +%Y-%m-%dT%H:%M:%SZ)"
+
   local journal_file="$TMP_DIR/journal.txt"
-  if ! journalctl -u wardbell --since "$START_ISO" --until "$END_ISO" --no-pager -o cat >"$journal_file"; then
+  if ! journalctl -u wardbell --since "$query_start_iso" --until "$COLLECT_UNTIL_ISO" --no-pager -o cat >"$journal_file"; then
     fail "journalctl failed for unit wardbell"
   fi
 
@@ -221,8 +340,8 @@ collect_trace() {
     out="$TMP_DIR/$name.json"
     if ! curl -fsS --max-time 10 --get \
       --data-urlencode "query=${PROM_QUERIES[$i]}" \
-      --data-urlencode "start=$START_EPOCH" \
-      --data-urlencode "end=$END_EPOCH" \
+      --data-urlencode "start=$query_start_epoch" \
+      --data-urlencode "end=$COLLECT_UNTIL_EPOCH" \
       --data-urlencode "step=$PROM_STEP" \
       -o "$out" "$PROMETHEUS_URL/api/v1/query_range"; then
       fail "prometheus query_range failed for $name"
@@ -239,7 +358,9 @@ collect_trace() {
   mkdir -p "$HOME/wardbell-runs"
   local run_file="$HOME/wardbell-runs/$RUN_ID.json"
   if ! python3 - "$run_file" "$journal_file" "$TMP_DIR" "$SCENARIO" "$LABEL" \
-    "$START_ISO" "$END_ISO" "$START_EPOCH" "$END_EPOCH" "$git_sha" \
+    "$START_ISO" "$END_ISO" "$START_EPOCH" "$END_EPOCH" \
+    "$SETTLE_SECONDS" "$COLLECT_UNTIL_ISO" "$COLLECT_UNTIL_EPOCH" \
+    "$query_start_iso" "$query_start_epoch" "$git_sha" \
     "$PROMETHEUS_URL" "$PROM_STEP" "$RUN_ID" <<'PY'
 import json
 import os
@@ -255,11 +376,16 @@ import sys
     end,
     start_epoch,
     end_epoch,
+    settle_seconds,
+    collect_until,
+    collect_until_epoch,
+    query_start,
+    query_start_epoch,
     git_sha,
     prom_url,
     step,
     run_id,
-) = sys.argv[1:14]
+) = sys.argv[1:19]
 
 with open(journal_file, encoding="utf-8", errors="replace") as handle:
     journal_lines = handle.read().splitlines()
@@ -283,18 +409,23 @@ payload = {
     "end": end,
     "start_unix": int(start_epoch),
     "end_unix": int(end_epoch),
+    "scenario_start": start,
+    "scenario_end": end,
+    "settle_seconds": int(settle_seconds),
+    "collect_until": collect_until,
+    "collect_until_unix": int(collect_until_epoch),
     "git_sha": git_sha,
     "journal": {
         "unit": "wardbell",
-        "since": start,
-        "until": end,
+        "since": query_start,
+        "until": collect_until,
         "lines": journal_lines,
     },
     "prometheus": {
         "url": prom_url,
         "step": step,
-        "start": int(start_epoch),
-        "end": int(end_epoch),
+        "start": int(query_start_epoch),
+        "end": int(collect_until_epoch),
         "queries": queries,
     },
 }
@@ -307,4 +438,103 @@ PY
     fail "failed to write run file"
   fi
   info "run file: $run_file"
+}
+
+# collect_only rebuilds a run file for an event that already happened. It is
+# read-only: it does not check service state, change services or call sudo.
+collect_only() {
+  local scenario="" label="" start_input="" end_input="" settle_input=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --scenario)
+        [[ $# -ge 2 ]] || fail "--scenario needs a value"
+        scenario="$2"
+        shift 2
+        ;;
+      --scenario=*)
+        scenario="${1#*=}"
+        shift
+        ;;
+      --label)
+        [[ $# -ge 2 ]] || fail "--label needs a value"
+        label="$2"
+        shift 2
+        ;;
+      --label=*)
+        label="${1#*=}"
+        shift
+        ;;
+      --start)
+        [[ $# -ge 2 ]] || fail "--start needs a value"
+        start_input="$2"
+        shift 2
+        ;;
+      --start=*)
+        start_input="${1#*=}"
+        shift
+        ;;
+      --end)
+        [[ $# -ge 2 ]] || fail "--end needs a value"
+        end_input="$2"
+        shift 2
+        ;;
+      --end=*)
+        end_input="${1#*=}"
+        shift
+        ;;
+      --settle)
+        [[ $# -ge 2 ]] || fail "--settle needs a value"
+        settle_input="$2"
+        shift 2
+        ;;
+      --settle=*)
+        settle_input="${1#*=}"
+        shift
+        ;;
+      -h|--help)
+        collect_only_usage
+        exit 0
+        ;;
+      *)
+        fail "unknown argument: $1"
+        ;;
+    esac
+  done
+
+  [[ -n "$scenario" ]] || fail "--scenario is required"
+  [[ "$scenario" =~ ^[A-Za-z0-9_.-]+$ ]] || fail "--scenario must be a simple name"
+  [[ -n "$label" ]] || fail "--label is required"
+  case "$label" in
+    real|benign) ;;
+    *) fail "--label must be real or benign, got '$label'" ;;
+  esac
+  [[ -n "$start_input" ]] || fail "--start is required"
+  [[ -n "$end_input" ]] || fail "--end is required"
+  local start_iso end_iso start_epoch end_epoch
+  start_iso="$(normalize_iso "$start_input")" || fail "--start must be an ISO timestamp"
+  end_iso="$(normalize_iso "$end_input")" || fail "--end must be an ISO timestamp"
+  start_epoch="$(date -u -d "$start_iso" +%s)"
+  end_epoch="$(date -u -d "$end_iso" +%s)"
+  if (( end_epoch < start_epoch )); then
+    fail "--end must not be before --start"
+  fi
+  settle_input="${settle_input:-0}"
+  if [[ ! "$settle_input" =~ ^[0-9]+$ ]]; then
+    fail "--settle must be a non-negative integer"
+  fi
+
+  install_traps
+  TMP_DIR="$(mktemp -d)"
+  SCENARIO="$scenario"
+  LABEL="$label"
+  SETTLE_SECONDS="$settle_input"
+  START_ISO="$start_iso"
+  START_EPOCH="$start_epoch"
+  END_ISO="$end_iso"
+  END_EPOCH="$end_epoch"
+  COLLECT_UNTIL_EPOCH=$((end_epoch + SETTLE_SECONDS))
+  COLLECT_UNTIL_ISO="$(date -u -d "@$COLLECT_UNTIL_EPOCH" +%Y-%m-%dT%H:%M:%SZ)"
+  RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-${SCENARIO}"
+  info "run id: $RUN_ID (scenario=$SCENARIO label=$LABEL collect_only=true)"
+  collect_trace
 }

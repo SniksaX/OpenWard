@@ -7,7 +7,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=common.sh
 source "$SCRIPT_DIR/common.sh"
 
-setup_scenario "service_down" "real" 90 300
+setup_scenario "service_down" "real" 90 300 600
 parse_args "$@"
 begin_run
 
@@ -17,6 +17,7 @@ DRY RUN: would stop nginx for ${DURATION}s and then start it.
   - requires --apply and an interactive "yes" confirmation
   - no service is changed and no trace file is written in dry-run mode
   - restoration on interruption is handled by the trap once nginx is stopped
+  - settle: ${SETTLE_SECONDS}s after nginx is restarted; Ctrl-C during settle collects
 EOF
   exit 0
 fi
@@ -40,4 +41,5 @@ nginx_ctl start nginx
 RESTORE_NEEDED=0
 record_end
 info "nginx is running again"
+settle_wait
 collect_trace
