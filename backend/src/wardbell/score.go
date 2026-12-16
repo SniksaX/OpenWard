@@ -123,6 +123,8 @@ func (c Config) Score(window Window) (Output, error) {
 			if group == "" {
 				group = id
 			}
+			// Observations of the same signal ID sum with their own baselines.
+			signalX := 0.0
 			for _, signal := range observations[id] {
 				idf := rawIDF(signal)
 				idfNorm := normalizedIDF(signal)
@@ -130,14 +132,16 @@ func (c Config) Score(window Window) (Output, error) {
 					idfNorm = c.IDFFloorUncalibrated
 				}
 				intensity := clamp((signal.Value-signal.BaselineMedian)/c.Scales[id], 0, 1)
-				contribution := idfNorm * intensity
-				if _, ok := groupMax[group]; !ok {
-					groupOrder = append(groupOrder, group)
-				}
-				if contribution > groupMax[group] {
-					groupMax[group] = contribution
-				}
+				signalX += idfNorm * intensity
 				scores = append(scores, SignalScore{ID: id, Idf: idf, Intensity: intensity, IDFNorm: idfNorm, Group: group})
+			}
+			// The group maximum applies only across different signal IDs that
+			// share a group; an ungrouped signal is its own group.
+			if _, ok := groupMax[group]; !ok {
+				groupOrder = append(groupOrder, group)
+			}
+			if signalX > groupMax[group] {
+				groupMax[group] = signalX
 			}
 		}
 		x := 0.0
