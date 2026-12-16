@@ -399,12 +399,21 @@ Real labels come from fault injection on the gateway. The scripts in
 CI. Their traces are labeled `real` or `benign` by the scenario and are inputs
 for calibration, not measurements.
 
-| Script | Default label | Action |
-|---|---|---|
-| `service_down.sh` | `real` | Stop nginx for `--duration` seconds (default 90, maximum 300), then start it. Requires `--apply` and an interactive `yes` confirmation. |
-| `idle_control.sh` | `benign` | No action; record a quiet window (default 15 minutes). |
-| `manual_traffic.sh` | `benign` | Print numbered instructions for a large legitimate transfer from an admin peer; the operator presses Enter to mark start and end. |
-| `manual_endpoint_change.sh` | `real` | Print numbered instructions to move a phone from Wi-Fi to 4G; the operator presses Enter to mark start and end. |
+| Script | Default label | Default `--settle` | Action |
+|---|---|---|---|
+| `service_down.sh` | `real` | 600 s | Stop nginx for `--duration` seconds (default 90, maximum 300), then start it. Requires `--apply` and an interactive `yes` confirmation. |
+| `idle_control.sh` | `benign` | 0 s | No action; record a quiet window (default 15 minutes). |
+| `manual_traffic.sh` | `benign` | 900 s | Print numbered instructions for a large legitimate transfer from an admin peer; the operator presses Enter to mark start and end. |
+| `manual_endpoint_change.sh` | `real` | 900 s | Print numbered instructions to move a phone from Wi-Fi to 4G; the operator presses Enter to mark start and end. |
+
+`--settle SECONDS` is accepted by every scenario and defaults as in the table.
+After the scenario ends the script waits for that settle time, printing the
+remaining time every 60 seconds, so Wardbell's sliding 15 minute window and its
+late reaction and resolution are captured. Ctrl-C (or TERM/HUP) during the wait
+stops waiting and still collects the trace; interruption during the scenario
+action itself still restores nginx and does not write a trace. The scenario
+defaults can be overridden with `--settle 0`, for example for a fast idle
+control.
 
 Every script is a dry run by default; `--apply` is required to act, and a dry
 run changes no service and writes no trace file. `--label real|benign` overrides
@@ -418,21 +427,41 @@ create or remove a peer.
 
 At the end of an applied scenario the script writes
 `~/wardbell-runs/<run id>.json` outside the repository. The JSON contains
-`scenario`, `label`, `run_id`, `start`, `end` (UTC ISO), `start_unix`,
-`end_unix`, `git_sha`, `journal` (the `journalctl -u wardbell --since --until`
-lines in the window) and `prometheus` with query_range responses at a 15 second
-step for `up`, `openward_service_up`, `rate(openward_peer_receive_bytes_total[1m])`,
+`scenario`, `label`, `run_id`, `start`, `end` (UTC ISO, kept for compatibility
+and equal to the scenario start and end), `start_unix`, `end_unix`,
+`scenario_start`, `scenario_end`, `settle_seconds`, `collect_until`,
+`collect_until_unix`, `git_sha`, `journal` (the `journalctl -u wardbell --since
+--until` lines in the query window) and `prometheus` with query_range responses
+at a 15 second step for `up`, `openward_service_up`,
+`rate(openward_peer_receive_bytes_total[1m])`,
 `rate(openward_peer_transmit_bytes_total[1m])` and
-`increase(openward_peer_endpoint_changes_total[1m])`. The `[1m]` rate window and
-all thresholds remain placeholders. `PROMETHEUS_URL` defaults to
-`http://127.0.0.1:9090`. An interrupted run restores nginx and does not write a
-trace.
+`increase(openward_peer_endpoint_changes_total[1m])`. Journal and Prometheus
+queries cover `scenario_start` minus 120 seconds (pre-roll) to `collect_until`.
+The `[1m]` rate window and all thresholds remain placeholders.
+`PROMETHEUS_URL` defaults to `http://127.0.0.1:9090`. An interrupted run
+restores nginx and does not write a trace unless the interrupt happens during
+the settle wait; a settle interrupt still collects.
+
+Manual scenarios warn when the scenario window is shorter than 20 seconds,
+because no action was probably recorded, and ask `keep this run? [y/N]`. Answer
+`y` to continue with the settle and collection; any other answer discards the
+run (no file is written).
+
+`collect_only.sh --scenario NAME --label real|benign --start ISO --end ISO
+[--settle S]` rebuilds a run file for an event that already happened, with the
+same JSON layout and pre-roll query window. It is read-only: it does not check or
+change service state, does not call `sudo`, and uses only `journalctl` and the
+Prometheus API. `--settle` sets the recorded settle and `collect_until` is
+`end + settle` (default 0).
 
 Mirror-drop and lateral-drop scenarios are not implemented: there is no server
 peer in the topology to originate a server-to-user mirror drop or a lateral
 scan, so those families cannot be injected with the current setup.
 
 `scripts/test-fault-injection.sh` runs the scripts locally with stubbed
-`systemctl`, `sudo`, `curl` and `journalctl`; it checks that the dry run has no
-side effect, inactive services are refused, `--apply` restarts nginx on an
-interrupted run, and the run file is valid JSON.
+`systemctl`, `sudo`, `curl`, `journalctl` and `sleep`; it checks that the dry
+run has no side effect, inactive services are refused, `--apply` restarts nginx
+on an interrupted run, the settle wait prints remaining time with a stubbed
+sleep, an interrupted settle still writes the file, the short-window warning
+keeps or discards the run, `collect_only.sh` rebuilds valid JSON without
+touching services, and the run files are valid JSON.
