@@ -403,9 +403,9 @@ thresholds and promtool unit tests.
 ## Security notes
 
 - Every listener binds `127.0.0.1` by default; the three UIs can bind
-  `10.200.200.1` only through the documented `OBS_VPN_BIND` opt-in and its ufw
-  rules. Use SSH tunnels for the default access. Do not publish these ports on
-  the public IP.
+  `10.200.200.1` or a local `10.200.200.0/24` tunnel address only through the
+  documented `OBS_VPN_BIND` opt-in and its ufw rules. Use SSH tunnels for the
+  default access. Do not publish these ports on the public IP.
 - The secrets directory is root-owned and mode `0700`. Each secret is
   bind-mounted as a single file and owned by its container user with mode
   `0400`, so a container can read only its own file. The repository only
