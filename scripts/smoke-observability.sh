@@ -75,8 +75,14 @@ RENDER_ALERTMANAGER_OUTPUT="$temporary/alertmanager.yml" \
   "$root/scripts/render-alertmanager.sh" >/dev/null
 chmod 0644 "$temporary/alertmanager.yml"
 
+RENDER_PROMETHEUS_ENV="$temporary/missing.env" \
+RENDER_PROMETHEUS_OUTPUT="$temporary/prometheus.yml" \
+  "$root/scripts/render-prometheus.sh" >/dev/null
+chmod 0644 "$temporary/prometheus.yml"
+
 export OBS_SECRETS_DIR="$temporary"
 export ALERTMANAGER_CONFIG="$temporary/alertmanager.yml"
+export PROMETHEUS_CONFIG="$temporary/prometheus.yml"
 
 echo "starting smoke stack"
 if ! docker compose -p "$project" -f "$compose_file" up -d; then

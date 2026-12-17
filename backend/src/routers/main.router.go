@@ -45,9 +45,10 @@ func (api *TypeRouter) RegisterRouter() {
 	instrument := api.Metrics.Wrap
 
 	metricsRoute := middlewares.RequireAdminIP(metricsHandler.ServeHTTP)
+	allowedScrapers := middlewares.ParseMetricsAllowedIPs(os.Getenv("METRICS_ALLOWED_IPS"))
 	rawMetricsToken := os.Getenv("METRICS_TOKEN")
 	if token := middlewares.MetricsToken(rawMetricsToken); token != "" {
-		metricsRoute = middlewares.MetricsAuth(token, metricsHandler.ServeHTTP)
+		metricsRoute = middlewares.MetricsAuthWithAllowed(token, allowedScrapers, metricsHandler.ServeHTTP)
 	} else if rawMetricsToken != "" {
 		log.Printf("METRICS_TOKEN is shorter than %d characters; /metrics stays admin-IP only", middlewares.MetricsTokenMinLength)
 	}

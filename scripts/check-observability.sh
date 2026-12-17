@@ -54,13 +54,21 @@ run_step "observability init tests" bash "$root/scripts/test-observability-init.
 
 run_step "alertmanager render tests" bash "$root/scripts/test-render-alertmanager.sh"
 
+run_step "prometheus render tests" bash "$root/scripts/test-render-prometheus.sh"
+
 run_step "observability wrapper tests" bash "$root/scripts/test-observability-wrapper.sh"
 
 run_step "observability running checks tests" bash "$root/scripts/test-observability-check-running.sh"
 
+run_step "prometheus render" env \
+  RENDER_PROMETHEUS_ENV="$temporary/missing.env" \
+  RENDER_PROMETHEUS_OUTPUT="$temporary/prometheus.yml" \
+  "$root/scripts/render-prometheus.sh"
+chmod 0644 "$temporary/prometheus.yml"
+
 run_step "prometheus config" docker run --rm --network none \
   --entrypoint promtool \
-  -v "$root/observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+  -v "$temporary/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
   -v "$root/observability/prometheus/rules:/etc/prometheus/rules:ro" \
   -v "$temporary/metrics_token:/etc/prometheus/secrets/metrics_token:ro" \
   "$prometheus_image" check config /etc/prometheus/prometheus.yml

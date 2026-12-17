@@ -35,7 +35,7 @@ permanently.
 ## 3. Bootstrap `wg0.conf`
 
 You need a minimal config for the very first `wg-quick up`. The API replaces it
-entirely once it runs — zone rules and all — so keep this short:
+entirely once it runs - zone rules and all - so keep this short:
 
 ```ini
 [Interface]
@@ -59,7 +59,7 @@ sudo wg syncconf wg0 <(wg-quick strip wg0)
 
 ## 5. Firewall
 
-The API listens on `:4444`, on all interfaces. Restrict it to the tunnel — the
+The API listens on `:4444`, on all interfaces. Restrict it to the tunnel - the
 dashboard has no business being reachable from the internet:
 
 ```bash
@@ -79,7 +79,7 @@ refuses to start unless the WireGuard keys and endpoint parse.
 For a systemd install, empty `DB_PATH` in `/etc/openward.env` (`DB_PATH=`).
 `.env.example` ships `DB_PATH=/data/database.db` for the Docker image; with an
 empty value the server uses `./database.db`, resolved under
-`WorkingDirectory=/opt/openward`. Never delete that file — `wg0.conf` is
+`WorkingDirectory=/opt/openward`. Never delete that file - `wg0.conf` is
 regenerated from it, and an empty database means zero peers.
 
 | Variable | Required in production | Notes |
@@ -88,10 +88,11 @@ regenerated from it, and an empty database means zero peers.
 | `APP_ENV` | no | `dev` skips WG key checks and writes wg conf to a temp file |
 | `ALLOW_INSECURE_LOCAL` | no | only with `APP_ENV=dev`: bypasses `RequireAdminIP` |
 | `TRUSTED_PROXY` | no | if unset, `X-Forwarded-For` is ignored |
+| `METRICS_ALLOWED_IPS` | no | comma-separated IPv4 scrapers in the `hidden_server` or `shared_server` range that may read `/metrics` with `METRICS_TOKEN`; no CIDR, max 16, invalid entries are logged and skipped |
 | `CORS_ORIGIN` | no | **dev-only**; comma-separated exact origins; unset in production |
 | `DB_PATH` | no | default `./database.db` |
 | `SERVE_DIR` | no | default `./dist` |
-| `WG_SERVER_PRIVATE_KEY` | yes | must match the live interface — see the coherence check |
+| `WG_SERVER_PRIVATE_KEY` | yes | must match the live interface - see the coherence check |
 | `WG_SERVER_PUBLIC_KEY` | yes | same |
 | `WG_SERVER_ENDPOINT` | yes | public `host:port` clients dial; UDP 51820 must be reachable |
 | `WG_EGRESS_IFACE` | no | default `ens3`; NAT `-o` interface |
@@ -100,10 +101,25 @@ regenerated from it, and an empty database means zero peers.
 | `ADMIN_EMAIL` | first boot | |
 | `ADMIN_PASSWORD` | first boot | ≥12 characters; remove from the environment once the user exists |
 
+If the `openward` unit uses `Environment=` lines instead of
+`EnvironmentFile=`, add `METRICS_TOKEN` and `METRICS_ALLOWED_IPS` through a
+systemd drop-in: `sudo systemctl edit openward`, add the two `Environment=`
+lines, set the override file to mode 0600, then run
+`sudo systemctl daemon-reload` and `sudo systemctl restart openward`. See
+`docs/observability.md` for the exact example.
+
+The observability stack uses its own file, `observability/.env.observability`.
+The settings that change where it runs are:
+
+| Variable | Default | Notes |
+| :--- | :--- | :--- |
+| `OPENWARD_METRICS_TARGET` | `127.0.0.1:4444` | Prometheus scrape target for OpenWard; on a monitor host use the gateway tunnel address (`10.200.200.1:4444`), then run `./scripts/render-prometheus.sh` |
+| `OBS_VPN_BIND` | loopback only | UI bind address: an address in `127.0.0.0/8`, `10.200.200.1`, or a `10.200.200.0/24` address present on a local interface |
+
 ## 7. Bootstrapping the first admin peer
 
 `RequireAdminIP` only accepts `10.200.200.2`–`.15`. Login and every admin API are
-blocked until an admin peer is connected from that range — and you need the API
+blocked until an admin peer is connected from that range - and you need the API
 to create that peer. Seeding `ADMIN_*` creates a **user**, not a peer.
 
 One-time sequence:
@@ -124,7 +140,7 @@ Never leave `ALLOW_INSECURE_LOCAL=true` on a publicly reachable address.
 ## 8. Building from source
 
 The Go binary is cheap to build and can be compiled on the gateway. **The
-Next.js build is not** — it peaks around 1.5 GB, which will trip the OOM killer
+Next.js build is not** - it peaks around 1.5 GB, which will trip the OOM killer
 on a small VPS running other services. Build the frontend on a workstation and
 ship the output (the release tarballs already contain a built `dist/`).
 
@@ -208,7 +224,7 @@ and `ExecStart` at this repository's `backend/` folder instead, for example
 Two things to know before choosing this route:
 
 * The container runs as **root** and holds `NET_ADMIN` plus the host network
-  namespace. It is not meaningfully isolated — a deliberate trade-off for a
+  namespace. It is not meaningfully isolated - a deliberate trade-off for a
   service whose job is reconfiguring the host's WireGuard interface.
 * The compose file mounts a **named volume** at `/data`, so the container starts
   with an empty database. No peers means `wg0.conf` is regenerated with zero

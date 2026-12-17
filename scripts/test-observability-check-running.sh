@@ -38,6 +38,9 @@ FAKE
 chmod +x "$temporary/bin"/*
 curl_log="$temporary/curl.log"
 status=0
+rendered_prometheus="$temporary/rendered-prometheus.yml"
+printf 'dummy-rendered-prometheus-config\n' >"$rendered_prometheus"
+chmod 644 "$rendered_prometheus"
 
 make_ss() {
   local path="$1"
@@ -60,6 +63,7 @@ run_check() {
   local -a envs=(
     env "PATH=$temporary/bin:$PATH" "FAKE_SS_FILE=$ss_file" "FAKE_CURL_LOG=$curl_log"
     "OBS_ENV_FILE=$temporary/missing.env" "OBS_SKIP_CHOWN=1"
+    "OBS_RENDERED_PROMETHEUS_CONFIG=$rendered_prometheus"
   )
   if [[ "$bind_mode" == "set" ]]; then
     envs+=("OBS_VPN_BIND=$bind_value")
@@ -118,5 +122,17 @@ run_check set 0.0.0.0 "$temporary/vpn.ss"
 [[ "$status" != "0" ]] || fail "invalid OBS_VPN_BIND was accepted"
 grep -q "OBS_VPN_BIND must be" "$temporary/err" || fail "JSON invalid-bind message missing"
 [[ ! -s "$curl_log" ]] || fail "curl was used with an invalid OBS_VPN_BIND"
+
+make_ss "$temporary/loopback.ss" "127.0.0.1:3000" "127.0.0.1:9090" "127.0.0.1:9093"
+set +e
+env "PATH=$temporary/bin:$PATH" "FAKE_SS_FILE=$temporary/loopback.ss" "FAKE_CURL_LOG=$curl_log" \
+  "OBS_ENV_FILE=$temporary/missing.env" "OBS_SKIP_CHOWN=1" \
+  "OBS_RENDERED_PROMETHEUS_CONFIG=$temporary/missing-prometheus.yml" \
+  bash "$script" --check-running >"$temporary/out" 2>"$temporary/err"
+status=$?
+set -e
+[[ "$status" != "0" ]] || fail "check-running accepted a missing rendered Prometheus config while Prometheus is running"
+grep -q "Prometheus is running" "$temporary/out" "$temporary/err" || fail "missing rendered Prometheus problem missing from check-running"
+grep -q "render-prometheus.sh" "$temporary/out" "$temporary/err" || fail "missing rendered Prometheus renderer hint missing from check-running"
 
 echo "observability-check-running tests passed"

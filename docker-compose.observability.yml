@@ -26,7 +26,7 @@ services:
       - --storage.tsdb.retention.time=15d
       - --storage.tsdb.retention.size=2GB
     volumes:
-      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ${PROMETHEUS_CONFIG:-./observability/prometheus/prometheus.yml}:/etc/prometheus/prometheus.yml:ro
       - ./observability/prometheus/rules:/etc/prometheus/rules:ro
       - ./observability/prometheus/tests:/etc/prometheus/tests:ro
       - ${OBS_SECRETS_DIR:-./observability/secrets}/metrics_token:/etc/prometheus/secrets/metrics_token:ro
