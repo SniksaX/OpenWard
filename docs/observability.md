@@ -1,7 +1,9 @@
 # Observability
 
-Prometheus, Alertmanager and Grafana run next to OpenWard on the gateway. All
-three bind loopback only, so nothing is reachable from the LAN or the internet.
+By default Prometheus, Alertmanager and Grafana run next to OpenWard on the
+gateway. All three bind loopback only, so nothing is reachable from the LAN or
+the internet. The stack can instead run on another host that is a WireGuard
+peer; see "Run observability on another host" below.
 
 The stack is optional. OpenWard works without it; the dashboard API on `:4444`
 and the MCP server are independent of it.
@@ -10,8 +12,8 @@ and the MCP server are independent of it.
 
 - Docker and Docker Compose v2 installed on the gateway.
 - `envsubst` from gettext on the host (used by the render and check scripts).
-- A filled Alertmanager environment file and a rendered Alertmanager config
-  (the bootstrap script below prints both steps).
+- A filled observability environment file and rendered Alertmanager and
+  Prometheus configs (the bootstrap script below prints the steps).
 
 ## Secrets
 
@@ -35,15 +37,21 @@ you are not root; `OBS_SKIP_CHOWN=1` skips them and is for tests only.
 example on an encrypted mount. The init script and the Compose file both read
 it, so use the same value for both.
 
-Fill the Alertmanager values and render the config:
+Fill the observability env file and render the configs:
 
 ```bash
 cp observability/.env.observability.example observability/.env.observability
-# edit the placeholders from your provider documentation
+# edit the placeholders from your provider documentation; review
+# OPENWARD_METRICS_TARGET (default 127.0.0.1:4444) and OBS_VPN_BIND
 ./scripts/render-alertmanager.sh
+./scripts/render-prometheus.sh
 ```
 
-The rendered `observability/alertmanager/alertmanager.yml` is ignored by git.
+The rendered `observability/alertmanager/alertmanager.yml` and
+`observability/prometheus/prometheus.yml` are ignored by git. Re-run
+`./scripts/render-prometheus.sh` after changing `OPENWARD_METRICS_TARGET`, and
+restart Prometheus so it reads the new file. Re-run both renderers after
+changing the env file.
 
 Check the installation without changing anything:
 
@@ -98,8 +106,14 @@ git checkout docker-compose.observability.yml
 git merge --ff-only v0.7.1
 ```
 
-Re-run `./scripts/render-alertmanager.sh` after the upgrade; it now writes mode
-0644, so the manual `chmod 644` is no longer needed.
+Re-run `./scripts/render-alertmanager.sh` and `./scripts/render-prometheus.sh`
+after the upgrade; they now write mode 0644. If you re-render while the stack is
+running, restart the container whose config file changed: both renderers use a
+temporary file and `mv`, so the bind mount keeps pointing at the old inode:
+
+```bash
+docker compose -f docker-compose.observability.yml restart alertmanager prometheus
+```
 
 Uninstall and delete the named volumes:
 
@@ -110,8 +124,11 @@ docker compose -f docker-compose.observability.yml down -v
 ## Reach the dashboards over the VPN
 
 By default all three UIs bind `127.0.0.1` only. To expose Grafana (port 3000),
-Prometheus (port 9090) and Alertmanager (port 9093) on the VPN gateway address
-for admin peers, opt in explicitly.
+Prometheus (port 9090) and Alertmanager (port 9093) on a tunnel address for
+admin peers, opt in explicitly. `OBS_VPN_BIND` accepts an address in
+`127.0.0.0/8`, the gateway address `10.200.200.1`, or another
+`10.200.200.0/24` address that exists on a local interface (for example a
+monitor host's own tunnel address).
 
 1. Set the bind in `observability/.env.observability`:
 
@@ -247,6 +264,47 @@ the intended event and the expressions already use 15 minute increase windows;
 a further delay would slow short flaps and new-IP events without reducing the
 event count. The flap window (10 minutes), new-IP lookback (30 days) and the
 15 minute rule window are placeholders; calibrate them from recorded traces.
+
+## Run observability on another host
+
+The stack can run on a VM that is a WireGuard peer instead of on the gateway.
+The VM is a `hidden_server` peer (for example `10.200.200.20`) with split
+tunnel: full tunnel off, and only the tunnel or health routes the operator
+needs. Do not send the VM's DNS to an AdGuard endpoint on the gateway; use the
+VM's own resolver so the tunnel does not depend on AdGuard.
+
+On the gateway:
+
+1. Put the metrics token in `/etc/openward.env` (the bootstrap script already
+   prints the command).
+2. Add `METRICS_ALLOWED_IPS` to `/etc/openward.env`, for example
+   `METRICS_ALLOWED_IPS=10.200.200.20`. The VM's tunnel IP must be in the
+   `hidden_server` or `shared_server` range. The allowlist grants only the
+   token-authenticated `/metrics` path; it never makes the VM an admin and never
+   reaches any other route. Invalid entries are logged and skipped.
+3. Restart OpenWard: `sudo systemctl restart openward`.
+
+On the monitor VM, install the stack and its secrets, then set in
+`observability/.env.observability`:
+
+```bash
+OPENWARD_METRICS_TARGET=10.200.200.1:4444
+# optional: expose the UIs on this VM's tunnel address
+# OBS_VPN_BIND=10.200.200.20
+```
+
+Run `./scripts/render-prometheus.sh` and `./scripts/render-alertmanager.sh`, then
+start the stack with `./scripts/observability.sh up`. Open the dashboards through
+the monitor's tunnel address if `OBS_VPN_BIND` is set, otherwise use an SSH
+tunnel to the VM's loopback. Alertmanager sends its mail directly from the
+monitor, so the VM needs outbound SMTP; the gateway is not in the mail path.
+
+If the gateway is down, Prometheus on the monitor reports the scrape as down
+(`up{job="openward"} == 0`). That is intended: the gateway's own Prometheus and
+Alertmanager cannot alert while the gateway is down, so the monitor's stack
+observes the outage. Re-render and restart Prometheus and Alertmanager on the
+monitor after changing their env values; see the inode note in "Start, stop,
+upgrade, uninstall".
 
 ## Grafana
 
