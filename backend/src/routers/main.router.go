@@ -39,7 +39,7 @@ func (api *TypeRouter) RegisterRouter() {
 	streamTokens := middlewares.NewStreamTokenStore()
 
 	if api.Metrics == nil {
-		api.Metrics = metrics.New(stats.Collector{Peers: api.DB.Peers, Live: peerService})
+		api.Metrics = metrics.New(stats.Collector{Peers: api.DB.Peers, Live: peerService}, api.DB.EndpointIPs)
 	}
 	metricsHandler := api.Metrics.Handler()
 	instrument := api.Metrics.Wrap

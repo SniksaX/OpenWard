@@ -198,7 +198,7 @@ func (p *PeersRepo) AllocateAndInsertPeer(role types.NetworkRole, build func(all
 }
 
 func (p *PeersRepo) GetActivePeers() ([]types.Peer, error) {
-	query := `SELECT name, ip_address, public_key, device_type, network_role, CAST(created_at AS TEXT) FROM peers WHERE status = 'active'`
+	query := `SELECT id, name, ip_address, public_key, device_type, network_role, CAST(created_at AS TEXT) FROM peers WHERE status = 'active'`
 	rows, err := p.db.Query(query)
 	if err != nil {
 		return nil, err
@@ -209,7 +209,7 @@ func (p *PeersRepo) GetActivePeers() ([]types.Peer, error) {
 	for rows.Next() {
 		var peer types.Peer
 		var createdAt sql.NullString
-		if err := rows.Scan(&peer.Name, &peer.IPAddress, &peer.PublicKey, &peer.DeviceType, &peer.NetworkRole, &createdAt); err != nil {
+		if err := rows.Scan(&peer.ID, &peer.Name, &peer.IPAddress, &peer.PublicKey, &peer.DeviceType, &peer.NetworkRole, &createdAt); err != nil {
 			return nil, err
 		}
 		if createdAt.Valid {

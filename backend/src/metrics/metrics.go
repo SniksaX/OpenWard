@@ -31,7 +31,9 @@ type Metrics struct {
 }
 
 // New creates a private registry and registers the peer and HTTP metrics.
-func New(collector stats.Collector) *Metrics {
+// An optional EndpointIPStore persists seen endpoint IPs; without one the
+// collector uses an in-memory table.
+func New(collector stats.Collector, endpointStores ...EndpointIPStore) *Metrics {
 	registry := prometheus.NewRegistry()
 	peerMetrics := newPeerCollector(collector)
 	httpDuration := prometheus.NewHistogramVec(prometheus.HistogramOpts{
@@ -39,7 +41,7 @@ func New(collector stats.Collector) *Metrics {
 		Help:    "Duration of instrumented HTTP requests in seconds.",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"route", "method", "code"})
-	endpointChanges := newEndpointChangeCollector(collector)
+	endpointChanges := newEndpointChangeCollector(collector, endpointStores...)
 	denials := newDenialCollector()
 	registry.MustRegister(peerMetrics, httpDuration, endpointChanges, denials)
 	return &Metrics{registry: registry, httpDuration: httpDuration, peerMetrics: peerMetrics}
