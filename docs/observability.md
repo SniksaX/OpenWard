@@ -115,6 +115,31 @@ temporary file and `mv`, so the bind mount keeps pointing at the old inode:
 docker compose -f docker-compose.observability.yml restart alertmanager prometheus
 ```
 
+### Upgrading
+
+1. Update the checkout with `git pull --ff-only` or merge the release branch.
+2. Render both configs BEFORE restarting any container:
+
+```bash
+./scripts/render-alertmanager.sh
+./scripts/render-prometheus.sh
+```
+
+`observability/prometheus/prometheus.yml` is no longer tracked by git. If
+Prometheus is restarted while that file is missing, the bind mount points to a
+missing file and the container will not start. `bash
+scripts/observability-init.sh --check` reports the missing file clearly when
+Prometheus is running; it never restarts anything.
+3. Restart only the containers whose rendered config changed. Both renderers
+   write a temporary file and then `mv`, so a running container keeps the old
+   inode until it is restarted:
+
+```bash
+docker compose -f docker-compose.observability.yml restart prometheus alertmanager
+```
+
+4. Confirm the result with `bash scripts/observability-init.sh --check-running`.
+
 Uninstall and delete the named volumes:
 
 ```bash
@@ -283,6 +308,34 @@ On the gateway:
    token-authenticated `/metrics` path; it never makes the VM an admin and never
    reaches any other route. Invalid entries are logged and skipped.
 3. Restart OpenWard: `sudo systemctl restart openward`.
+
+If the `openward` unit uses `Environment=` lines instead of an
+`EnvironmentFile=`, add both values through a systemd drop-in instead of
+editing the unit:
+
+```bash
+sudo systemctl edit openward
+```
+
+Add:
+
+```ini
+[Service]
+Environment="METRICS_TOKEN=<the token from observability/secrets/metrics_token>"
+Environment="METRICS_ALLOWED_IPS=10.200.200.20"
+```
+
+Keep the drop-in readable only by root (mode 0600), then reload systemd and
+restart the service:
+
+```bash
+sudo chmod 0600 /etc/systemd/system/openward.service.d/override.conf
+sudo systemctl daemon-reload
+sudo systemctl restart openward
+```
+
+If the unit uses `EnvironmentFile=`, append the two values to that file
+instead. Never commit the token or paste it into the repository.
 
 On the monitor VM, install the stack and its secrets, then set in
 `observability/.env.observability`:

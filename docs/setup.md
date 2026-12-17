@@ -101,6 +101,13 @@ regenerated from it, and an empty database means zero peers.
 | `ADMIN_EMAIL` | first boot | |
 | `ADMIN_PASSWORD` | first boot | ≥12 characters; remove from the environment once the user exists |
 
+If the `openward` unit uses `Environment=` lines instead of
+`EnvironmentFile=`, add `METRICS_TOKEN` and `METRICS_ALLOWED_IPS` through a
+systemd drop-in: `sudo systemctl edit openward`, add the two `Environment=`
+lines, set the override file to mode 0600, then run
+`sudo systemctl daemon-reload` and `sudo systemctl restart openward`. See
+`docs/observability.md` for the exact example.
+
 The observability stack uses its own file, `observability/.env.observability`.
 The settings that change where it runs are:
 
