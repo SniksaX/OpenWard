@@ -136,7 +136,7 @@ func newPeerCollector(collector stats.Collector) *peerCollector {
 		endpointInfo: prometheus.NewDesc(
 			"openward_peer_endpoint_info",
 			"Current WireGuard endpoint for an active peer; the value is 1 and the endpoint is the label.",
-			[]string{"peer", "zone", "endpoint"}, nil,
+			[]string{"peer", "zone", "device_type", "endpoint"}, nil,
 		),
 	}
 }
@@ -207,7 +207,7 @@ func (c *peerCollector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(c.receiveBytes, prometheus.CounterValue, float64(peer.RX), labels...)
 		ch <- prometheus.MustNewConstMetric(c.transmitBytes, prometheus.CounterValue, float64(peer.TX), labels...)
 		if peer.Endpoint != "" {
-			ch <- prometheus.MustNewConstMetric(c.endpointInfo, prometheus.GaugeValue, 1, peer.Name, string(peer.Zone), peer.Endpoint)
+			ch <- prometheus.MustNewConstMetric(c.endpointInfo, prometheus.GaugeValue, 1, peer.Name, string(peer.Zone), endpointDeviceType(peer.DeviceType), peer.Endpoint)
 		}
 	}
 }
