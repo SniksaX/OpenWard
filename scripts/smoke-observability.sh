@@ -238,8 +238,9 @@ elif docker compose -p "$project" -f "$compose_file" exec -T alertmanager amtool
   check_alert_route "Wardbell self-failure" email alertname=WardbellSelfFailure severity=warning
   check_alert_route "critical OpenWardServiceDown" email alertname=OpenWardServiceDown severity=critical signal=availability
   check_alert_route "traffic spike" null alertname=OpenWardTrafficSpike severity=warning signal=spike
-  check_alert_route "new endpoint" email alertname=OpenWardNewEndpoint severity=warning signal=endpoint
-  check_alert_route "host disk" email alertname=OpenWardHostDiskHigh severity=warning signal=host_stress
+  check_alert_route "info new endpoint IP" email-digest alertname=OpenWardNewEndpointIP severity=info signal=endpoint
+  check_alert_route "endpoint flap warning" email-noresolve alertname=OpenWardEndpointFlap severity=warning signal=endpoint
+  check_alert_route "host warning" email-noresolve alertname=OpenWardHostDiskHigh severity=warning signal=host_stress
 else
   echo "NOTE: amtool is not present in the alertmanager image; checking routing through the Alertmanager API instead" >&2
   if status_json="$(curl -fsS --max-time 5 http://127.0.0.1:9093/api/v2/status 2>/dev/null)"; then
@@ -247,11 +248,12 @@ else
 import json, sys
 data = json.load(sys.stdin)
 config = data.get("config", {}).get("original", "")
-markers = ["alertname=~\"Wardbell.*\"", "severity=\"critical\"", "signal=\"spike\""]
+markers = ["alertname=~\"Wardbell.*\"", "severity=\"critical\"", "signal=\"spike\"", "severity=\"info\"", "severity=\"warning\""]
 positions = [config.find(marker) for marker in markers]
 ok = all(position >= 0 for position in positions) and positions == sorted(positions)
 ok = ok and ("receiver: \"null\"" in config or "receiver: null" in config)
 ok = ok and "receiver: email" in config
+ok = ok and "email-digest" in config and "email-noresolve" in config
 sys.exit(0 if ok else 1)
 '; then
       pass "alertmanager routing config via /api/v2/status matches the expected routes"
