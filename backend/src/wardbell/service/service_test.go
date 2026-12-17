@@ -32,13 +32,14 @@ func (c *testClock) Advance(d time.Duration) {
 }
 
 type fakePrometheus struct {
-	mu         sync.Mutex
-	responses  map[string]string
-	status     int
-	raw        []byte
-	failQuery  string
-	emptyQuery string
-	queryHook  func(query string) (string, bool)
+	mu             sync.Mutex
+	responses      map[string]string
+	rangeResponses map[string][]string
+	status         int
+	raw            []byte
+	failQuery      string
+	emptyQuery     string
+	queryHook      func(query string) (string, bool)
 }
 
 func (f *fakePrometheus) setQuery(template, window, value string) {
@@ -94,13 +95,23 @@ func (f *fakePrometheus) setFamily(queries *wardbell.QueryConfig, family, field,
 	f.setQuery(template, "15m", value)
 }
 
+func (f *fakePrometheus) setRange(queries *wardbell.QueryConfig, id string, points []rangePoint) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	values := make([]string, 0, len(points))
+	for _, point := range points {
+		values = append(values, fmt.Sprintf(`[%d,"%g"]`, point.Timestamp, point.Value))
+	}
+	f.rangeResponses[wardbell.RenderQuery(queries.Signals[id].Value, "15m")] = values
+}
+
 func newFakePrometheus(t *testing.T) (*httptest.Server, *fakePrometheus, *wardbell.QueryConfig) {
 	t.Helper()
 	queries, err := wardbell.DefaultQueries()
 	if err != nil {
 		t.Fatalf("DefaultQueries: %v", err)
 	}
-	fake := &fakePrometheus{responses: make(map[string]string)}
+	fake := &fakePrometheus{responses: make(map[string]string), rangeResponses: make(map[string][]string)}
 	for _, signal := range queries.Signals {
 		for _, template := range []string{signal.Value, signal.BaselineMedian, signal.FiresInBaseline} {
 			fake.responses[wardbell.RenderQuery(template, "15m")] = "0"
@@ -112,6 +123,18 @@ func newFakePrometheus(t *testing.T) (*httptest.Server, *fakePrometheus, *wardbe
 	}
 	fake.responses[fake.historyQuery(&queries)] = "672"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/query_range" {
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			query := r.URL.Query().Get("query")
+			points, ok := fake.rangeResponses[query]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{},"values":[%s]}]}}`, strings.Join(points, ","))
+			return
+		}
 		if r.URL.Path != "/api/v1/query" {
 			http.NotFound(w, r)
 			return
