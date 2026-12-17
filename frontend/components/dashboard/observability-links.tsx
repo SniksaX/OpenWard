@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { Activity, Bell, Gauge } from 'lucide-react'
+import { api } from '@/lib/api'
 import { getJwtRole } from '@/lib/auth'
 import { buildObservabilityUrls, type ObservabilityTarget } from '@/lib/observability-links'
 
@@ -20,7 +21,23 @@ export function ObservabilityLinks() {
     if (getJwtRole() !== 'admin') {
       return
     }
-    setLinks(buildObservabilityUrls(window.location.hostname))
+    let cancelled = false
+    const defaults = buildObservabilityUrls(window.location.hostname)
+    api.getSettings()
+      .then((data) => {
+        if (cancelled) return
+        setLinks({
+          grafana: data.settings.grafana_url?.value || defaults.grafana,
+          prometheus: data.settings.prometheus_url?.value || defaults.prometheus,
+          alertmanager: data.settings.alertmanager_url?.value || defaults.alertmanager,
+        })
+      })
+      .catch(() => {
+        if (!cancelled) setLinks(defaults)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   if (links === null) {

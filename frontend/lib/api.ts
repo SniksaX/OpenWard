@@ -8,6 +8,9 @@ import type {
   Peer,
   PeerConfigResponse,
   PeersResponse,
+  SettingKey,
+  SettingsResponse,
+  SettingsUpdateResponse,
   StreamTokenResponse,
   User,
 } from '@/lib/types'
@@ -18,12 +21,17 @@ export const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
 export class ApiError extends Error {
   readonly status: number
   readonly body: string
+  readonly reasons: string[]
 
   constructor(status: number, body: string) {
     let message = body || `HTTP ${status}`
+    let reasons: string[] = []
     try {
-      const parsed = JSON.parse(body) as { error?: string }
+      const parsed = JSON.parse(body) as { error?: string; reasons?: unknown }
       if (parsed.error) message = parsed.error
+      if (Array.isArray(parsed.reasons)) {
+        reasons = parsed.reasons.filter((reason): reason is string => typeof reason === 'string')
+      }
     } catch {
       // keep raw body
     }
@@ -31,6 +39,7 @@ export class ApiError extends Error {
     this.name = 'ApiError'
     this.status = status
     this.body = body
+    this.reasons = reasons
   }
 }
 
@@ -101,6 +110,15 @@ export const api = {
 
   getStreamToken: () =>
     fetchWrapper<StreamTokenResponse>('/api/streamToken', { method: 'POST' }),
+
+  getSettings: () =>
+    fetchWrapper<SettingsResponse>('/api/settings', { method: 'GET' }),
+
+  updateSetting: (key: SettingKey, value: string) =>
+    fetchWrapper<SettingsUpdateResponse>(`/api/settings/${encodeURIComponent(key)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ value }),
+    }),
 }
 
 export const mapPeer = (p: Peer | null | undefined): MappedPeer | null => {
