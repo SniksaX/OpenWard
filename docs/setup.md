@@ -116,6 +116,38 @@ The settings that change where it runs are:
 | `OPENWARD_METRICS_TARGET` | `127.0.0.1:4444` | Prometheus scrape target for OpenWard; on a monitor host use the gateway tunnel address (`10.200.200.1:4444`), then run `./scripts/render-prometheus.sh` |
 | `OBS_VPN_BIND` | loopback only | UI bind address: an address in `127.0.0.0/8`, `10.200.200.1`, or a `10.200.200.0/24` address present on a local interface |
 
+### Settings
+
+The admin-only Settings page at `/dashboard/settings` edits a small whitelisted
+set. Values are stored in the SQLite `settings` table, every successful change
+writes one `settings_events` audit row in the same transaction, and the page
+shows the last 20 audit rows. `GET /api/settings` and `PUT /api/settings/{key}`
+require an admin-zone source address and an admin JWT.
+
+| UI setting | Meaning | Rules |
+| :--- | :--- | :--- |
+| `metrics_allowed_ips` | Extra IPv4 scrapers allowed to read `/metrics` with `METRICS_TOKEN` | Same parser as `METRICS_ALLOWED_IPS`: hidden_server `10.200.200.16-49` or shared_server `10.200.200.50-99`, no CIDR, maximum 16, no duplicates. Invalid entries reject the whole update with per-entry reasons. A saved value overrides `METRICS_ALLOWED_IPS`; the middleware updates in memory without a restart. The token is still required and no admin access is granted. |
+| `grafana_url` | Header Grafana button target | Absolute `http` or `https` URL, at most 2048 characters, no embedded credentials. Empty uses the current browser host and the default port. |
+| `prometheus_url` | Header Prometheus button target | Same URL rules; empty uses the default host and port. |
+| `alertmanager_url` | Header Alertmanager button target | Same URL rules; empty uses the default host and port. |
+
+The source badge shows whether the effective value came from the database,
+`METRICS_ALLOWED_IPS` (`env`), or the empty default. The following stay
+environment-only and are never editable through the API or UI:
+
+- Zone ranges: they gate peer allocation and access policy; changing them from a
+  browser session could widen access without a firewall review.
+- Firewall policy: it is host-level and needs privileged apply/reload, so it
+  stays with the operator and the firewall tooling.
+- WireGuard keys and interface settings: they are root-owned identity material
+  and must not enter the settings database.
+- `APP_SECRET`, `METRICS_TOKEN` and other secrets: they are bootstrap secrets.
+  They are never stored in SQLite, never returned by the settings API, and never
+  shown in the UI.
+
+Unknown keys and unknown JSON fields are rejected with HTTP 400, and request
+bodies are capped.
+
 ## 7. Bootstrapping the first admin peer
 
 `RequireAdminIP` only accepts `10.200.200.2`–`.15`. Login and every admin API are
