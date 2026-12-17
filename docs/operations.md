@@ -330,8 +330,11 @@ prints a `self_failure` decision and posts nothing. Then start the service and
 enable it, and switch `WARDBELL_MODE` by editing the env file and restarting.
 In shadow mode the alert posted to Alertmanager has labels
 `alertname=Wardbell`, `severity`, `family`, `band`; annotations hold the score,
-confidence, `uncalibrated`, top family scores, per-window peer refs (`p1..pn`)
-and the deterministic template summary (which also states `uncalibrated`). Prometheus or Alertmanager failures fail open:
+confidence, `uncalibrated`, top family scores, peer refs from contributing
+families (`p1..pn`), the real `duration_seconds` and `samples`, and the
+deterministic template summary (which also states `uncalibrated`).
+`confidence_partial=true` is added when `once` could not read full history.
+Prometheus or Alertmanager failures fail open:
 Prometheus read failures post a `WardbellSelfFailure` alert with
 `band=fail_open`; a baseline history read error posts a warning
 `WardbellSelfFailure` alert with `family=history`, `band=fail_open` and

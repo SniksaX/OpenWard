@@ -169,12 +169,28 @@ the availability weight is 10, so availability signals that represent a real
 outage use the floor, while scrape blips stay in the normal bands. The synthetic
 gate was not changed.
 
-Confidence is separate from severity and lives in `[0, 1]`. It is a placeholder
-weighted mean of four saturating terms: duration / 300 seconds (weight 0.3),
-peers involved / 4 (weight 0.2), samples / 12 (weight 0.2), and families that
-fired / 3 (weight 0.3). Peers involved is the maximum per-family count, which is
-also the number of per-window peer refs. A single short blip with one peer, one
-sample and one family stays at low confidence.
+Confidence is separate from severity and lives in `[0, 1]`. It is computed per
+contributing family from four placeholder terms: the current nonzero run /
+300 seconds (weight 0.3), peers involved / 4 (weight 0.2), evaluation points
+with data / 12 (weight 0.2), and families that fired / 3 (weight 0.3). For
+`identity` and `data_movement`, peers involved is the count for that family. For
+`availability`, `host_stress`, `lateral` and `isolation_breach`, peer count is
+not meaningful: that term is not applicable, so it is dropped and the remaining
+weights are renormalized. Overall confidence is the score-weighted mean of the
+contributing families' confidences; a family with `x = 0` contributes nothing.
+A single short blip with one peer, one sample and one family stays low.
+
+The duration is the length of the current run of consecutive evaluation ticks
+where the family was nonzero. The `serve` loop keeps per-family runs and the
+evaluation ticks with data in memory, so duration starts at one interval and
+resets after a zero tick. The stateless `once` command reconstructs the run and
+the number of data points from Prometheus range history; when that history is
+unavailable it uses the window fallback values, computes what it can and sets
+`confidence_partial` in the output and decision. Alert annotations carry the
+real `duration_seconds` and `samples`, list only peer refs from contributing
+families, and add `confidence_partial=true` when the history was partial. The
+confidence constants (300 s, 4, 12, 3 and weights 0.3/0.2/0.2/0.3) are
+placeholders; calibrate them from recorded traces in v0.8.0.
 
 Repeated observations of the same signal ID are allowed and are summed for that
 signal ID. Each observation is scored with its own `Value`, `BaselineMedian`,
@@ -186,13 +202,14 @@ family weight through saturation; different signals in the same group compete by
 signal ID observations are ordered by `Value`, then `BaselineMedian`, then
 `FiresInBaseline`, then `BaselineWindows`, all ascending, which is the tie-break
 for the output signal list. Output is deterministic JSON:
-score, confidence, uncalibrated, band, floor_applied, floor_family when a floor
-fired, families (each with id, x, score and per-signal id, idf, idf_norm,
-intensity, group in signal-ID order then the observation order above) and the
-applied filters. There are no maps in the output, so the same input gives
-byte-identical JSON. The `wardbell once` dry-run JSON additionally lists the
-contributing families (id, x, score) and their contributing signals (id, value,
-baseline_median, idf, idf_norm, intensity, group), plus `floor_family` and
+score, confidence, confidence_partial when true, uncalibrated, band,
+floor_applied, floor_family when a floor fired, families (each with id, x, score
+and per-signal id, idf, idf_norm, intensity, group in signal-ID order then the
+observation order above) and the applied filters. There are no maps in the
+output, so the same input gives byte-identical JSON. The `wardbell once` dry-run
+JSON additionally lists the contributing families (id, x, score) and their
+contributing signals (id, value, baseline_median, idf, idf_norm, intensity,
+group), plus duration_seconds, samples, confidence_partial, `floor_family` and
 `uncalibrated`; it contains IDs and numbers only, never peer names or IPs.
 
 The baseline window count `N` is computed from the service window as
@@ -235,7 +252,7 @@ family weights (35/20/20/10/10/5), per-signal scales, optional correlation
 `groups` (`endpoint_churn` on `endpoint_changes` and `new_endpoint`),
 `saturation_k` 1.2, bands 15 and 40, both floors, `idf_floor_uncalibrated` 1.0
 (an `idf_norm` value), and confidence constants (300 s, 4, 12, 3 and weights
-0.3/0.2/0.2/0.3). `queries.json` holds placeholder
+0.3/0.2/0.2/0.3; these confidence constants are placeholders). `queries.json` holds placeholder
 PromQL, firing thresholds, the 7d baseline span, the `history_job` placeholder
 (`openward`) and the history query. Alert thresholds in
 `observability/prometheus/rules/openward.rules.yml` are placeholders too. The
