@@ -31,7 +31,7 @@ sync. Change the template, not the file.
 **A mismatched `WG_SERVER_PRIVATE_KEY` is a silent time bomb.** `SyncWgConfig`
 writes the file but does **not** reload the interface. If the environment holds a
 different key than the live tunnel, the file is quietly poisoned while everything
-keeps working — and the failure only surfaces at the next reboot, when
+keeps working - and the failure only surfaces at the next reboot, when
 `wg-quick` reads it and every client is rejected. If SSH is restricted to the VPN
 range, that means losing access to the box.
 
@@ -370,17 +370,17 @@ are not meaningful.
 | Symptom | Cause |
 | :--- | :--- |
 | Dashboard loads, requests hang, devtools shows `127.0.0.1:4444` | frontend built without `NEXT_PUBLIC_API_URL=` |
-| Dashboard unreachable, TCP times out, ICMP works | no UFW rule for `4444` — check `journalctl -kf \| grep 4444` for `[UFW BLOCK]` |
+| Dashboard unreachable, TCP times out, ICMP works | no UFW rule for `4444` - check `journalctl -kf \| grep 4444` for `[UFW BLOCK]` |
 | Every client fails after a reboot, nothing changed in between | `WG_SERVER_PRIVATE_KEY` did not match the live key when `SyncWgConfig` last ran |
 | Login returns 403 | request is not coming from `10.200.200.2`–`.15` |
 | Blank page, API 404s on known routes | frontend and binary built from different commits |
-| Stale UI after copying a new `dist/` | browser cache — hard-refresh with `Ctrl+Shift+R` |
+| Stale UI after copying a new `dist/` | browser cache - hard-refresh with `Ctrl+Shift+R` |
 
 ## Project structure
 
-* [`/backend`](../backend) — Go API, SQLite, runs on the gateway and owns
+* [`/backend`](../backend) - Go API, SQLite, runs on the gateway and owns
   `wg0.conf`. See [`backend/README.md`](../backend/README.md) for API-level
   detail.
-* [`/frontend`](../frontend) — Next.js dashboard, static export served by the Go
+* [`/frontend`](../frontend) - Next.js dashboard, static export served by the Go
   binary.
-* [`/docs`](./) — setup and operations guides.
+* [`/docs`](./) - setup and operations guides.
