@@ -205,21 +205,48 @@ alertmanager_notifications_failed_total{integration="email"} 0
 The rendered Alertmanager route keeps `email` as the default receiver and
 evaluates these sub-routes in order; first match wins and no route continues:
 
-| Sub-route matcher | Receiver | Examples |
-|---|---|---|
-| `alertname=~"Wardbell.*"` | email | `Wardbell` and `WardbellSelfFailure` alerts |
-| `severity="critical"` | email | critical `OpenWardServiceDown` alerts |
-| `signal="spike"` | `null` | `OpenWardTrafficSpike` and other spike alerts |
-| default | email | `OpenWardNewEndpoint`, `OpenWardLateralAttempts`, host warnings |
+| Sub-route matcher | Receiver | Grouping and resolved | Examples |
+|---|---|---|---|
+| `alertname=~"Wardbell.*"` | email | root grouping, `send_resolved: true` | `Wardbell`, `WardbellSelfFailure` |
+| `severity="critical"` | email | root grouping, `send_resolved: true` | critical `OpenWardServiceDown` |
+| `signal="spike"` | `null` | no configuration | `OpenWardTrafficSpike` |
+| `severity="info"` | email-digest | `group_by: [alertname]`, `group_wait: 10m`, `group_interval: 6h`, `repeat_interval: 24h`, `send_resolved: false` | `OpenWardNewEndpointIP` |
+| `severity="warning"` | email-noresolve | root grouping, `send_resolved: false` | `OpenWardEndpointFlap`, `OpenWardServerNewEndpoint`, host warnings |
+| default | email | root grouping, `send_resolved: true` | unmatched alerts |
 
-The `null` receiver has no configuration, and nothing else is silenced. The
-smoke test asserts these routes with `amtool config routes test`; if an image
-lacks `amtool`, it checks the live routing config through `/api/v2/status`
-instead.
+`email-digest` and `email-noresolve` use the same SMTP settings and `ALERT_TO`
+as `email`, but do not send resolved mail. The `null` receiver has no
+configuration, and nothing else is silenced. The smoke test asserts these
+routes with `amtool config routes test`; if an image lacks `amtool`, it checks
+the live routing config through `/api/v2/status` instead.
 
 Trade-off: spike alone no longer sends email until Wardbell is calibrated; spike
-alerts remain visible in Alertmanager and Grafana. `OpenWardNewEndpoint` and
-`OpenWardLateralAttempts` still send directly.
+alerts remain visible in Alertmanager and Grafana. Endpoint new-IP alerts use
+the two rules below, and lateral warnings go to email-noresolve, so they do not
+send resolved mail. Critical and Wardbell alerts still send directly and still
+send resolved mail.
+
+### Endpoint alert rules
+
+| Alert | Severity | Rule | Delivery |
+|---|---|---|---|
+| `OpenWardEndpointFlap` | warning | `increase(openward_peer_endpoint_flaps_total[15m]) > 0`, every device type | email-noresolve |
+| `OpenWardServerNewEndpoint` | warning | `increase(openward_peer_endpoint_new_ip_total{device_type="server"}[15m]) > 0` | email-noresolve |
+| `OpenWardNewEndpointIP` | info | `increase(openward_peer_endpoint_new_ip_total{device_type=~"desktop|unknown"}[15m]) > 0` | email-digest |
+
+There is no rule for a new IP on a mobile peer alone. Mobile peers roam between
+Wi-Fi and mobile networks and routinely get a new source IP, so a new IP alone
+is weak evidence and would be noisy. Mobile new IPs are still counted in
+`openward_peer_endpoint_new_ip_total` and available to Wardbell, and a rapid
+A-B-A endpoint sequence still triggers `OpenWardEndpointFlap` for every device
+type. The trade-off is that a stolen mobile key that only moves to a new IP,
+without a flap or another signal, does not page a dedicated IP rule.
+
+None of these three rules has a `for:` clause. The counters only increment on
+the intended event and the expressions already use 15 minute increase windows;
+a further delay would slow short flaps and new-IP events without reducing the
+event count. The flap window (10 minutes), new-IP lookback (30 days) and the
+15 minute rule window are placeholders; calibrate them from recorded traces.
 
 ## Grafana
 
@@ -329,8 +356,9 @@ thresholds and promtool unit tests.
 
 - Alert thresholds are placeholders. Calibrate them from recorded traces in
   v0.8.0; every placeholder threshold is commented in the rules file.
-- The endpoint signal is noisy for roaming peers (laptops and phones change
-  networks), so expect genuine endpoint change alerts from those peers.
+- Endpoint changes compare IP only. New mobile IPs are recorded in metrics but
+  do not page on their own; rapid A-B-A flapping pages for every device type.
+  See Alert routing for the trade-off.
 - Firewall counters reset when the tunnel is restarted, because `wg-quick`
   recreates the rules. Prometheus treats the reset as a counter reset.
 - Image tags in the Compose file are pinned but their existence is not verified
