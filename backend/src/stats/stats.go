@@ -21,7 +21,7 @@ type LiveSource interface {
 
 // Peer is one active peer as exposed to metrics and to the future MCP server.
 type Peer struct {
-	ID            int
+	ID            int `json:"-"`
 	Name          string
 	IP            string
 	Zone          types.NetworkRole
