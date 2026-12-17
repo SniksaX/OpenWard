@@ -44,9 +44,9 @@
       "fires_in_baseline": "count_over_time(((sum(increase(openward_peer_endpoint_changes_total[{{window}}]))) > 0)[7d:{{window}}])"
     },
     "new_endpoint": {
-      "value": "max(increase(openward_peer_endpoint_changes_total[{{window}}]))",
-      "baseline_median": "quantile_over_time(0.5, (max(increase(openward_peer_endpoint_changes_total[{{window}}])))[7d:{{window}}])",
-      "fires_in_baseline": "count_over_time(((max(increase(openward_peer_endpoint_changes_total[{{window}}]))) > 0)[7d:{{window}}])"
+      "value": "max(increase(openward_peer_endpoint_new_ip_total[{{window}}]))",
+      "baseline_median": "quantile_over_time(0.5, (max(increase(openward_peer_endpoint_new_ip_total[{{window}}])))[7d:{{window}}])",
+      "fires_in_baseline": "count_over_time(((max(increase(openward_peer_endpoint_new_ip_total[{{window}}]))) > 0)[7d:{{window}}])"
     },
     "young_peer": {
       "value": "count(openward_peer_age_seconds < 3600)",
