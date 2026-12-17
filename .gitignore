@@ -51,5 +51,6 @@ svgs/
 # Observability local state
 observability/secrets/
 observability/alertmanager/alertmanager.yml
+observability/prometheus/prometheus.yml
 observability/.env.observability
 !observability/.env.observability.example

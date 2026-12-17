@@ -10,6 +10,7 @@ case "$secrets_dir" in
   *) secrets_dir="$root/$secrets_dir" ;;
 esac
 rendered_config="${OBS_RENDERED_CONFIG:-$root/observability/alertmanager/alertmanager.yml}"
+rendered_prometheus_config="${OBS_RENDERED_PROMETHEUS_CONFIG:-$root/observability/prometheus/prometheus.yml}"
 env_file="${OBS_ENV_FILE:-$root/observability/.env.observability}"
 skip_chown="${OBS_SKIP_CHOWN:-0}"
 euid="$(id -u)"
@@ -140,6 +141,18 @@ if [[ "$mode" == "check" ]]; then
     fi
   else
     echo "note: $rendered_config is not rendered yet; run ./scripts/render-alertmanager.sh before starting the stack" >&2
+  fi
+
+  if path_exists "$rendered_prometheus_config"; then
+    mode_bits="$(stat_field "$rendered_prometheus_config" a)"
+    if ((0$mode_bits & 004)); then
+      :
+    else
+      echo "problem: $rendered_prometheus_config mode is $mode_bits, not world-readable; the container user cannot read it. Re-run ./scripts/render-prometheus.sh" >&2
+      problems=1
+    fi
+  else
+    echo "note: $rendered_prometheus_config is not rendered yet; run ./scripts/render-prometheus.sh before starting the stack" >&2
   fi
 
   if [[ "$vpn_bind_set" == "true" ]] && ! valid_obs_vpn_bind "$obs_vpn_bind"; then
@@ -445,6 +458,6 @@ Next steps (no secret is printed by this script):
   1. Append the token to /etc/openward.env without echoing it:
      sudo sh -c 'printf "\nMETRICS_TOKEN=" >> /etc/openward.env; cat "\$1" >> /etc/openward.env; printf "\n" >> /etc/openward.env' sh "$secrets_dir/metrics_token"
   2. Restart OpenWard: sudo systemctl restart openward
-  3. Fill observability/.env.observability from its example, then: ./scripts/render-alertmanager.sh
+  3. Fill observability/.env.observability from its example, then: ./scripts/render-alertmanager.sh && ./scripts/render-prometheus.sh
   4. Start the stack: docker compose -f docker-compose.observability.yml up -d
 EOF
