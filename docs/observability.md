@@ -320,7 +320,10 @@ default `/`); NIC interfaces are `wg0` and `WG_EGRESS_IFACE` (default `ens3`).
 | `openward_peer_always_on{peer,zone}` | 1 when the zone is `hidden_server` or `shared_server`, or the device type is `server`; 0 for desktop, mobile, laptop, admin workstations and unknown values. |
 | `openward_peer_age_seconds{peer,zone}` | Seconds since the peer was created; omitted when `created_at` is missing or unparsable. |
 | `openward_api_requests_denied_total{reason}`, `openward_login_failures_total` | API denials by closed reason (`admin_ip`, `unauthorized`, `forbidden`, `metrics_token`) and failed logins; no username or IP label. |
-| `openward_peer_endpoint_info{peer,zone,endpoint}` | Current endpoint, value 1; omitted when the endpoint is empty. |
+| `openward_peer_endpoint_info{peer,zone,device_type,endpoint}` | Current endpoint, value 1; omitted when the endpoint is empty. |
+| `openward_peer_endpoint_changes_total{peer,zone,device_type}` | IP endpoint changes since process start; port-only rebinds are ignored. |
+| `openward_peer_endpoint_new_ip_total{peer,zone,device_type}` | Endpoint IPs not seen for the peer within the placeholder 30 day SQLite lookback; first IP is not counted and restarts use persisted IPs. |
+| `openward_peer_endpoint_flaps_total{peer,zone,device_type}` | A-B-A endpoint IP alternation within a placeholder 10 minute window, for every device type. |
 | `openward_wg_config_sync_success`, `openward_wg_config_last_sync_timestamp_seconds` | Outcome and Unix time of the last `wg0.conf` sync attempt. |
 | `openward_wg_peers_db_active`, `openward_wg_peers_kernel` | Active peers in the database and in the WireGuard kernel state, so a mismatch is visible. |
 | `openward_host_scrape_success`, `openward_host_disk_scrape_success`, `openward_service_scrape_success`, `openward_wg_config_scrape_success` | Whether each new collector scraped successfully (1) or not (0). |
