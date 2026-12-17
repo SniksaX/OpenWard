@@ -67,12 +67,15 @@ grep -q "test-smtp-password" "$temporary/err3" && fail "SMTP password leaked to 
 rendered="$temporary/rendered-alertmanager.yml"
 printf 'dummy-rendered-config\n' >"$rendered"
 chmod 644 "$rendered"
-OBS_SKIP_CHOWN=1 OBS_SECRETS_DIR="$secrets" OBS_RENDERED_CONFIG="$rendered" bash "$script" --check >"$temporary/check_out" 2>&1 || fail "check mode failed: $(cat "$temporary/check_out")"
+rendered_prometheus="$temporary/rendered-prometheus.yml"
+printf 'dummy-rendered-prometheus-config\n' >"$rendered_prometheus"
+chmod 644 "$rendered_prometheus"
+OBS_SKIP_CHOWN=1 OBS_SECRETS_DIR="$secrets" OBS_RENDERED_CONFIG="$rendered" OBS_RENDERED_PROMETHEUS_CONFIG="$rendered_prometheus" bash "$script" --check >"$temporary/check_out" 2>&1 || fail "check mode failed: $(cat "$temporary/check_out")"
 grep -q "^OK" "$temporary/check_out" || fail "check mode did not print OK"
 grep -q "does not verify that the stack is running" "$temporary/check_out" || fail "check OK wording does not say it does not verify the running stack"
 
 chmod 600 "$rendered"
-if OBS_SKIP_CHOWN=1 OBS_SECRETS_DIR="$secrets" OBS_RENDERED_CONFIG="$rendered" bash "$script" --check >"$temporary/check_bad" 2>&1; then
+if OBS_SKIP_CHOWN=1 OBS_SECRETS_DIR="$secrets" OBS_RENDERED_CONFIG="$rendered" OBS_RENDERED_PROMETHEUS_CONFIG="$rendered_prometheus" bash "$script" --check >"$temporary/check_bad" 2>&1; then
   fail "check mode accepted a rendered config that the container user cannot read"
 fi
 grep -qi "world-readable" "$temporary/check_bad" || fail "unreadable rendered config error message missing"
@@ -80,7 +83,7 @@ chmod 644 "$rendered"
 
 check_bind() {
   local bind="$1"
-  OBS_VPN_BIND="$bind" OBS_SKIP_CHOWN=1 OBS_SECRETS_DIR="$secrets" OBS_RENDERED_CONFIG="$rendered" bash "$script" --check
+  OBS_VPN_BIND="$bind" OBS_SKIP_CHOWN=1 OBS_SECRETS_DIR="$secrets" OBS_RENDERED_CONFIG="$rendered" OBS_RENDERED_PROMETHEUS_CONFIG="$rendered_prometheus" bash "$script" --check
 }
 
 for bind in 127.0.0.1 127.0.0.2 10.200.200.1 10.200.200.20; do
@@ -95,5 +98,20 @@ for bind in "" 0.0.0.0 "::" 10.200.200.2 10.200.200.21 192.168.1.5 example.com; 
   fi
   grep -q "OBS_VPN_BIND" "$temporary/bind_bad" || fail "missing OBS_VPN_BIND message for $bind"
 done
+
+mkdir -p "$temporary/dockerbin"
+cat >"$temporary/dockerbin/docker" <<'FAKE'
+#!/usr/bin/env bash
+if [[ "$*" == *"ps --status running --services"* ]]; then
+  printf 'prometheus\n'
+fi
+exit 0
+FAKE
+chmod +x "$temporary/dockerbin/docker"
+if PATH="$temporary/dockerbin:$PATH" OBS_SKIP_CHOWN=1 OBS_SECRETS_DIR="$secrets" OBS_RENDERED_CONFIG="$rendered" OBS_RENDERED_PROMETHEUS_CONFIG="$temporary/missing-prometheus.yml" bash "$script" --check >"$temporary/missing_prom" 2>&1; then
+  fail "check accepted a missing rendered Prometheus config while Prometheus is running"
+fi
+grep -q "Prometheus is running" "$temporary/missing_prom" || fail "missing rendered Prometheus file problem is not clear"
+grep -q "render-prometheus.sh" "$temporary/missing_prom" || fail "missing rendered Prometheus file message does not name the renderer"
 
 echo "observability-init tests passed"
