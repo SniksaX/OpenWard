@@ -7,7 +7,7 @@
       "label": "real",
       "band": "send_direct",
       "score": 19.525835433825097,
-      "confidence": 0.65,
+      "confidence": 0.7499999999999999,
       "floor_applied": true,
       "window": {
         "minutes": 5,
@@ -98,7 +98,7 @@
       "label": "real",
       "band": "ignore",
       "score": 9.09090909090909,
-      "confidence": 0.6,
+      "confidence": 0.6875,
       "floor_applied": false,
       "window": {
         "minutes": 5,
@@ -175,7 +175,7 @@
       "label": "real",
       "band": "ignore",
       "score": 14.589977444646538,
-      "confidence": 0.75,
+      "confidence": 0.7499999999999999,
       "floor_applied": false,
       "window": {
         "minutes": 5,
@@ -296,7 +296,7 @@
       "label": "real",
       "band": "send_direct",
       "score": 6.016734069146291,
-      "confidence": 0.6409999999999999,
+      "confidence": 0.7387499999999999,
       "floor_applied": true,
       "window": {
         "minutes": 5,
@@ -387,7 +387,7 @@
       "label": "benign",
       "band": "ignore",
       "score": 5.459419513424192,
-      "confidence": 0.6429999999999999,
+      "confidence": 0.643,
       "floor_applied": false,
       "window": {
         "minutes": 5,
@@ -478,7 +478,7 @@
       "label": "benign",
       "band": "ignore",
       "score": 0,
-      "confidence": 0.504,
+      "confidence": 0,
       "floor_applied": false,
       "window": {
         "minutes": 5,
@@ -571,7 +571,7 @@
       "label": "benign",
       "band": "ignore",
       "score": 3.125,
-      "confidence": 0.21466666666666667,
+      "confidence": 0.2058333333333333,
       "floor_applied": false,
       "window": {
         "minutes": 5,
@@ -662,7 +662,7 @@
       "label": "benign",
       "band": "ignore",
       "score": 0,
-      "confidence": 0.4833333333333333,
+      "confidence": 0,
       "floor_applied": false,
       "window": {
         "minutes": 5,

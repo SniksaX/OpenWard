@@ -230,25 +230,28 @@ func (NoopVerifier) Verify(context.Context, wardbell.Window, wardbell.Output) ([
 
 // Decision is the JSON decision printed as one line per tick.
 type Decision struct {
-	Mode            string                   `json:"mode"`
-	DryRun          bool                     `json:"dry_run,omitempty"`
-	Band            string                   `json:"band"`
-	Score           float64                  `json:"score"`
-	Confidence      float64                  `json:"confidence"`
-	Uncalibrated    bool                     `json:"uncalibrated"`
-	FloorApplied    bool                     `json:"floor_applied"`
-	FloorFamily     string                   `json:"floor_family,omitempty"`
-	Families        []DryRunFamily           `json:"families,omitempty"`
-	HistoryFailure  bool                     `json:"history_failure,omitempty"`
-	TopFamily       string                   `json:"top_family"`
-	Action          string                   `json:"action"`
-	Verifier        *wardbell.VerifierOutput `json:"verifier,omitempty"`
-	VerifierFailure string                   `json:"verifier_failure,omitempty"`
-	SelfFailure     bool                     `json:"self_failure,omitempty"`
-	Posted          bool                     `json:"posted"`
-	Deduplicated    bool                     `json:"deduplicated,omitempty"`
-	Resolved        bool                     `json:"resolved,omitempty"`
-	PostFailure     bool                     `json:"post_failure,omitempty"`
+	Mode              string                   `json:"mode"`
+	DryRun            bool                     `json:"dry_run,omitempty"`
+	Band              string                   `json:"band"`
+	Score             float64                  `json:"score"`
+	Confidence        float64                  `json:"confidence"`
+	DurationSeconds   int                      `json:"duration_seconds,omitempty"`
+	Samples           int                      `json:"samples,omitempty"`
+	ConfidencePartial bool                     `json:"confidence_partial,omitempty"`
+	Uncalibrated      bool                     `json:"uncalibrated"`
+	FloorApplied      bool                     `json:"floor_applied"`
+	FloorFamily       string                   `json:"floor_family,omitempty"`
+	Families          []DryRunFamily           `json:"families,omitempty"`
+	HistoryFailure    bool                     `json:"history_failure,omitempty"`
+	TopFamily         string                   `json:"top_family"`
+	Action            string                   `json:"action"`
+	Verifier          *wardbell.VerifierOutput `json:"verifier,omitempty"`
+	VerifierFailure   string                   `json:"verifier_failure,omitempty"`
+	SelfFailure       bool                     `json:"self_failure,omitempty"`
+	Posted            bool                     `json:"posted"`
+	Deduplicated      bool                     `json:"deduplicated,omitempty"`
+	Resolved          bool                     `json:"resolved,omitempty"`
+	PostFailure       bool                     `json:"post_failure,omitempty"`
 }
 
 // DryRunFamily is one contributing family in the JSON printed by "once".
@@ -266,6 +269,11 @@ type Service struct {
 	now      func() time.Time
 	verifier Verifier
 	state    alertState
+
+	// Serve confidence state: consecutive nonzero ticks per family and the
+	// timestamps of evaluation ticks with data in the current window.
+	familyRuns map[string]int
+	dataTicks  []time.Time
 }
 
 type alertState struct {
@@ -323,13 +331,13 @@ func New(cfg Config) (*Service, error) {
 	if verifier == nil {
 		verifier = NoopVerifier{}
 	}
-	return &Service{cfg: cfg, client: client, queries: cfg.Queries, now: now, verifier: verifier}, nil
+	return &Service{cfg: cfg, client: client, queries: cfg.Queries, now: now, verifier: verifier, familyRuns: make(map[string]int)}, nil
 }
 
 // Once runs one evaluation, prints nothing itself and posts nothing. It does
 // not touch the dedup or resolve state. This is the dry-run.
 func (s *Service) Once(ctx context.Context) (Decision, error) {
-	ev := s.evaluate(ctx)
+	ev := s.evaluateOnce(ctx)
 	decision := Decision{Mode: string(s.cfg.Mode), DryRun: true}
 	if ev.selfFailure {
 		decision.Band = "self_failure"
@@ -341,9 +349,14 @@ func (s *Service) Once(ctx context.Context) (Decision, error) {
 	decision.Band = ev.output.Band
 	decision.Score = ev.output.Score
 	decision.Confidence = ev.output.Confidence
+	decision.ConfidencePartial = ev.output.ConfidencePartial
 	decision.Uncalibrated = ev.output.Uncalibrated
 	decision.FloorApplied = ev.output.FloorApplied
 	decision.FloorFamily = ev.output.FloorFamily
+	if !ev.selfFailure {
+		decision.DurationSeconds = ev.window.DurationSeconds
+		decision.Samples = ev.window.Samples
+	}
 	decision.Families = wardbell.ContributingBreakdown(ev.window, ev.output)
 	decision.HistoryFailure = ev.historyFailure
 	decision.TopFamily = topFamily(ev.output)
@@ -365,7 +378,7 @@ func (s *Service) Once(ctx context.Context) (Decision, error) {
 // Alertmanager in shadow and active modes. Off mode posts nothing. Posting
 // failures are reported on the decision and retried on the next tick.
 func (s *Service) Tick(ctx context.Context) (Decision, error) {
-	ev := s.evaluate(ctx)
+	ev := s.evaluateServe(ctx)
 	now := s.now()
 	decision := Decision{Mode: string(s.cfg.Mode)}
 	if ev.selfFailure {
@@ -388,6 +401,9 @@ func (s *Service) Tick(ctx context.Context) (Decision, error) {
 	decision.Band = ev.output.Band
 	decision.Score = ev.output.Score
 	decision.Confidence = ev.output.Confidence
+	decision.ConfidencePartial = ev.output.ConfidencePartial
+	decision.DurationSeconds = ev.window.DurationSeconds
+	decision.Samples = ev.window.Samples
 	decision.Uncalibrated = ev.output.Uncalibrated
 	decision.FloorApplied = ev.output.FloorApplied
 	decision.HistoryFailure = ev.historyFailure
@@ -476,6 +492,212 @@ func (s *Service) evaluate(ctx context.Context) evaluation {
 	return evaluation{window: window, output: output, historyFailure: historyFailure}
 }
 
+// evaluateOnce computes a stateless evaluation. It derives the nonzero run and
+// data-point history from Prometheus; when that history is unavailable it uses
+// the window fallbacks and marks confidence_partial.
+func (s *Service) evaluateOnce(ctx context.Context) evaluation {
+	window, historyFailure, err := s.collectWindow(ctx)
+	if err != nil {
+		return evaluation{selfFailure: true}
+	}
+	output, err := wardbell.Score(window)
+	if err != nil {
+		return evaluation{selfFailure: true}
+	}
+	partial := historyFailure
+	s.applyOnceHistory(ctx, &window, output, &partial)
+	window.ConfidencePartial = partial
+	applyContributingWindowStats(&window, output)
+	output, err = wardbell.Score(window)
+	if err != nil {
+		return evaluation{selfFailure: true}
+	}
+	return evaluation{window: window, output: output, historyFailure: historyFailure}
+}
+
+// evaluateServe scores a serve tick using in-memory nonzero runs and data
+// tick counts. A self failure resets the run state so the next tick starts a
+// new run.
+func (s *Service) evaluateServe(ctx context.Context) evaluation {
+	window, historyFailure, err := s.collectWindow(ctx)
+	if err != nil {
+		s.resetServeConfidence()
+		return evaluation{selfFailure: true}
+	}
+	output, err := wardbell.Score(window)
+	if err != nil {
+		s.resetServeConfidence()
+		return evaluation{selfFailure: true}
+	}
+	s.updateServeConfidence(&window, output, s.now())
+	applyContributingWindowStats(&window, output)
+	output, err = wardbell.Score(window)
+	if err != nil {
+		s.resetServeConfidence()
+		return evaluation{selfFailure: true}
+	}
+	return evaluation{window: window, output: output, historyFailure: historyFailure}
+}
+
+// updateServeConfidence advances the in-memory run and data-tick state using
+// the families that were nonzero on this tick.
+func (s *Service) updateServeConfidence(window *wardbell.Window, output wardbell.Output, now time.Time) {
+	cutoff := now.Add(-s.cfg.Window)
+	kept := s.dataTicks[:0]
+	for _, tick := range s.dataTicks {
+		if !tick.Before(cutoff) {
+			kept = append(kept, tick)
+		}
+	}
+	s.dataTicks = append(kept, now)
+	intervalSeconds := int(s.cfg.Interval / time.Second)
+	if intervalSeconds < 1 {
+		intervalSeconds = 1
+	}
+	durations := make(map[string]int, len(output.Families))
+	samples := make(map[string]int, len(output.Families))
+	for _, family := range output.Families {
+		if family.X > 0 {
+			s.familyRuns[family.ID]++
+		} else {
+			s.familyRuns[family.ID] = 0
+		}
+		durations[family.ID] = s.familyRuns[family.ID] * intervalSeconds
+		samples[family.ID] = len(s.dataTicks)
+	}
+	window.FamilyDurationSeconds = durations
+	window.FamilySamples = samples
+}
+
+func (s *Service) resetServeConfidence() {
+	s.familyRuns = make(map[string]int)
+	s.dataTicks = nil
+}
+
+// applyContributingWindowStats replaces the global duration and samples with
+// the real values from the contributing families, for alerts and summaries.
+func applyContributingWindowStats(window *wardbell.Window, output wardbell.Output) {
+	maxDuration := 0
+	maxSamples := 0
+	for _, family := range output.Families {
+		if family.X <= 0 {
+			continue
+		}
+		duration := window.DurationSeconds
+		if value, ok := window.FamilyDurationSeconds[family.ID]; ok {
+			duration = value
+		}
+		samples := window.Samples
+		if value, ok := window.FamilySamples[family.ID]; ok {
+			samples = value
+		}
+		if duration > maxDuration {
+			maxDuration = duration
+		}
+		if samples > maxSamples {
+			maxSamples = samples
+		}
+	}
+	window.DurationSeconds = maxDuration
+	window.Samples = maxSamples
+}
+
+type rangePoint struct {
+	Timestamp int64
+	Value     float64
+}
+
+// applyOnceHistory derives each contributing family's current nonzero run and
+// data-point count from Prometheus range history. A failed or empty range for
+// any contributing family marks confidence_partial and falls back to the
+// window's available values for that family.
+func (s *Service) applyOnceHistory(ctx context.Context, window *wardbell.Window, output wardbell.Output, partial *bool) {
+	token, err := windowToken(s.cfg.Window)
+	if err != nil {
+		*partial = true
+		return
+	}
+	baselines := make(map[string]float64, len(window.Signals))
+	for _, signal := range window.Signals {
+		baselines[signal.ID] = signal.BaselineMedian
+	}
+	stepSeconds := int(s.cfg.Interval / time.Second)
+	if stepSeconds < 1 {
+		stepSeconds = 1
+	}
+	end := s.now().Truncate(time.Second)
+	start := end.Add(-s.cfg.Window).Add(s.cfg.Interval)
+	if !start.Before(end) {
+		start = end.Add(-s.cfg.Window)
+	}
+	if window.FamilyDurationSeconds == nil {
+		window.FamilyDurationSeconds = make(map[string]int, len(output.Families))
+	}
+	if window.FamilySamples == nil {
+		window.FamilySamples = make(map[string]int, len(output.Families))
+	}
+	for _, family := range output.Families {
+		if family.X <= 0 {
+			continue
+		}
+		nonzero := make(map[int64]bool)
+		dataTimes := make(map[int64]bool)
+		anyHistory := false
+		historyComplete := true
+		for _, id := range s.familySignals(family.ID) {
+			template, ok := s.queries.Signals[id]
+			if !ok {
+				historyComplete = false
+				continue
+			}
+			points, err := s.queryRange(ctx, wardbell.RenderQuery(template.Value, token), start, end, time.Duration(stepSeconds)*time.Second)
+			if err != nil || len(points) == 0 {
+				historyComplete = false
+				continue
+			}
+			anyHistory = true
+			baseline := baselines[id]
+			for _, point := range points {
+				dataTimes[point.Timestamp] = true
+				if point.Value > baseline {
+					nonzero[point.Timestamp] = true
+				}
+			}
+		}
+		if !anyHistory {
+			*partial = true
+			continue
+		}
+		if !historyComplete {
+			*partial = true
+		}
+		run := 0
+		timestamps := make([]int64, 0, len(dataTimes))
+		for timestamp := range dataTimes {
+			timestamps = append(timestamps, timestamp)
+		}
+		sort.Slice(timestamps, func(i, j int) bool { return timestamps[i] < timestamps[j] })
+		for i := len(timestamps) - 1; i >= 0; i-- {
+			if !nonzero[timestamps[i]] {
+				break
+			}
+			run++
+		}
+		if len(timestamps) > 0 {
+			window.FamilySamples[family.ID] = len(timestamps)
+		}
+		window.FamilyDurationSeconds[family.ID] = run * stepSeconds
+	}
+}
+
+func (s *Service) familySignals(family string) []string {
+	cfg, err := wardbell.DefaultConfig()
+	if err != nil {
+		return nil
+	}
+	return cfg.Families[family]
+}
+
 func (s *Service) collectWindow(ctx context.Context) (wardbell.Window, bool, error) {
 	cfg, err := wardbell.DefaultConfig()
 	if err != nil {
@@ -508,6 +730,7 @@ func (s *Service) collectWindow(ctx context.Context) (wardbell.Window, bool, err
 		windows = available
 	}
 	peersInvolved := make(map[string]int, len(cfg.FamilyOrder))
+	familySamples := make(map[string]int, len(cfg.FamilyOrder))
 	samples := 0
 	for _, family := range cfg.FamilyOrder {
 		queries := s.queries.Families[family]
@@ -528,6 +751,7 @@ func (s *Service) collectWindow(ctx context.Context) (wardbell.Window, bool, err
 		if err != nil {
 			return wardbell.Window{}, false, fmt.Errorf("family %q samples: %w", family, err)
 		}
+		familySamples[family] = sampleCount
 		if sampleCount > samples {
 			samples = sampleCount
 		}
@@ -571,6 +795,7 @@ func (s *Service) collectWindow(ctx context.Context) (wardbell.Window, bool, err
 		Minutes:         int(s.cfg.Window / time.Minute),
 		Signals:         signals,
 		PeersInvolved:   peersInvolved,
+		FamilySamples:   familySamples,
 		DurationSeconds: int(s.cfg.Window / time.Second),
 		Samples:         samples,
 		Context: wardbell.Context{
@@ -677,6 +902,101 @@ func (s *Service) queryExpression(ctx context.Context, expression string) (float
 		return 0, errors.New("prometheus sample value is negative")
 	}
 	return number, nil
+}
+
+// queryRange reads one matrix series from the Prometheus range API. It is used
+// only by the stateless once path to reconstruct the current nonzero run and
+// the number of evaluation points with data.
+func (s *Service) queryRange(ctx context.Context, expression string, start, end time.Time, step time.Duration) ([]rangePoint, error) {
+	if step <= 0 {
+		step = time.Second
+	}
+	values := url.Values{
+		"query": {expression},
+		"start": {strconv.FormatInt(start.Unix(), 10)},
+		"end":   {strconv.FormatInt(end.Unix(), 10)},
+		"step":  {strconv.FormatInt(int64(step/time.Second), 10)},
+	}
+	endpoint := strings.TrimRight(s.cfg.PrometheusURL, "/") + "/api/v1/query_range?" + values.Encode()
+	requestCtx, cancel := context.WithTimeout(ctx, HTTPTimeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	response, err := s.client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(response.Body, MaxResponseBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > MaxResponseBytes {
+		return nil, errors.New("prometheus range response exceeds the size cap")
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, fmt.Errorf("prometheus status %d", response.StatusCode)
+	}
+	var decoded struct {
+		Status    string   `json:"status"`
+		ErrorType string   `json:"errorType"`
+		Error     string   `json:"error"`
+		Warnings  []string `json:"warnings"`
+		Infos     []string `json:"infos"`
+		Data      struct {
+			ResultType string `json:"resultType"`
+			Result     []struct {
+				Metric map[string]string   `json:"metric"`
+				Values [][]json.RawMessage `json:"values"`
+			} `json:"result"`
+		} `json:"data"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&decoded); err != nil {
+		return nil, fmt.Errorf("prometheus range decode: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return nil, errors.New("prometheus range response has trailing data")
+	}
+	if decoded.Status != "success" {
+		return nil, fmt.Errorf("prometheus status %q", decoded.Status)
+	}
+	if decoded.Data.ResultType != "matrix" {
+		return nil, fmt.Errorf("prometheus result type %q is not matrix", decoded.Data.ResultType)
+	}
+	if len(decoded.Data.Result) == 0 {
+		return nil, nil
+	}
+	if len(decoded.Data.Result) > 1 {
+		return nil, errors.New("prometheus range query returned more than one series")
+	}
+	points := make([]rangePoint, 0, len(decoded.Data.Result[0].Values))
+	for _, sample := range decoded.Data.Result[0].Values {
+		if len(sample) != 2 {
+			return nil, errors.New("prometheus range sample is malformed")
+		}
+		var timestamp float64
+		if err := json.Unmarshal(sample[0], &timestamp); err != nil {
+			return nil, errors.New("prometheus range timestamp is not a number")
+		}
+		var text string
+		if err := json.Unmarshal(sample[1], &text); err != nil {
+			return nil, errors.New("prometheus range sample value is not a string")
+		}
+		number, err := strconv.ParseFloat(text, 64)
+		if err != nil {
+			return nil, errors.New("prometheus range sample value is not a number")
+		}
+		if math.IsNaN(number) || math.IsInf(number, 0) {
+			continue
+		}
+		points = append(points, rangePoint{Timestamp: int64(timestamp), Value: number})
+	}
+	sort.Slice(points, func(i, j int) bool { return points[i].Timestamp < points[j].Timestamp })
+	return points, nil
 }
 
 func wholeNumber(value float64) (int, error) {
@@ -827,10 +1147,15 @@ func topFamilyScores(output wardbell.Output, limit int) string {
 	return strings.Join(parts, ",")
 }
 
-func peerRefs(window wardbell.Window) string {
+// peerRefs lists peer refs only for families that actually contributed to
+// the score, instead of every active peer in PeersInvolved.
+func peerRefs(window wardbell.Window, output wardbell.Output) string {
 	peers := 0
-	for _, count := range window.PeersInvolved {
-		if count > peers {
+	for _, family := range output.Families {
+		if family.X <= 0 {
+			continue
+		}
+		if count := window.PeersInvolved[family.ID]; count > peers {
 			peers = count
 		}
 	}
@@ -856,12 +1181,17 @@ func normalAlert(window wardbell.Window, output wardbell.Output) (map[string]str
 		"band":      output.Band,
 	}
 	annotations := map[string]string{
-		"score":        strconv.FormatFloat(output.Score, 'f', 2, 64),
-		"confidence":   strconv.FormatFloat(output.Confidence, 'f', 2, 64),
-		"uncalibrated": strconv.FormatBool(output.Uncalibrated),
-		"families":     topFamilyScores(output, PlaceholderTopFamilies),
-		"peers":        peerRefs(window),
-		"summary":      wardbell.SummaryFromScore(window, output),
+		"score":            strconv.FormatFloat(output.Score, 'f', 2, 64),
+		"confidence":       strconv.FormatFloat(output.Confidence, 'f', 2, 64),
+		"uncalibrated":     strconv.FormatBool(output.Uncalibrated),
+		"families":         topFamilyScores(output, PlaceholderTopFamilies),
+		"peers":            peerRefs(window, output),
+		"duration_seconds": strconv.Itoa(window.DurationSeconds),
+		"samples":          strconv.Itoa(window.Samples),
+		"summary":          wardbell.SummaryFromScore(window, output),
+	}
+	if output.ConfidencePartial {
+		annotations["confidence_partial"] = "true"
 	}
 	return labels, annotations
 }
