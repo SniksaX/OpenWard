@@ -16,9 +16,10 @@ import (
 )
 
 type TypeRouter struct {
-	RouterMux *http.ServeMux
-	DB        *db.AppDB
-	Metrics   *metrics.Metrics
+	RouterMux        *http.ServeMux
+	DB               *db.AppDB
+	Metrics          *metrics.Metrics
+	MetricsAllowlist *middlewares.MetricsAllowlist
 }
 
 func CreateRouter(database *db.AppDB) *TypeRouter {
@@ -36,6 +37,7 @@ func (api *TypeRouter) RegisterRouter() {
 		DB:        api.DB.SQL,
 	}
 	peersController := &controllers.PeersController{Service: peerService, LiveStats: peerService.LivePeerStats}
+	settingsController := &controllers.SettingsController{Repo: api.DB.Settings}
 	streamTokens := middlewares.NewStreamTokenStore()
 
 	if api.Metrics == nil {
@@ -44,11 +46,22 @@ func (api *TypeRouter) RegisterRouter() {
 	metricsHandler := api.Metrics.Handler()
 	instrument := api.Metrics.Wrap
 
+	allowlist := middlewares.NewMetricsAllowlist(nil)
+	rawAllowed := ""
+	if view, err := services.EffectiveSetting(api.DB.Settings, services.SettingMetricsAllowedIPs); err != nil {
+		log.Printf("settings unavailable; using METRICS_ALLOWED_IPS fallback: %v", err)
+		rawAllowed = os.Getenv("METRICS_ALLOWED_IPS")
+	} else {
+		rawAllowed = view.Value
+	}
+	allowlist.Set(middlewares.ParseMetricsAllowedIPs(rawAllowed))
+	api.MetricsAllowlist = allowlist
+	settingsController.Allowlist = allowlist
+
 	metricsRoute := middlewares.RequireAdminIP(metricsHandler.ServeHTTP)
-	allowedScrapers := middlewares.ParseMetricsAllowedIPs(os.Getenv("METRICS_ALLOWED_IPS"))
 	rawMetricsToken := os.Getenv("METRICS_TOKEN")
 	if token := middlewares.MetricsToken(rawMetricsToken); token != "" {
-		metricsRoute = middlewares.MetricsAuthWithAllowed(token, allowedScrapers, metricsHandler.ServeHTTP)
+		metricsRoute = middlewares.MetricsAuthWithDynamicAllowlist(token, allowlist, metricsHandler.ServeHTTP)
 	} else if rawMetricsToken != "" {
 		log.Printf("METRICS_TOKEN is shorter than %d characters; /metrics stays admin-IP only", middlewares.MetricsTokenMinLength)
 	}
@@ -64,6 +77,8 @@ func (api *TypeRouter) RegisterRouter() {
 	api.RouterMux.HandleFunc("GET /api/peers", instrument("/api/peers", middlewares.RequireAdminIP(middlewares.RequireAuth(peersController.GetAllPeers))))
 	api.RouterMux.HandleFunc("GET /api/users/{id}/peers", instrument("/api/users/{id}/peers", middlewares.RequireAdminIP(middlewares.RequireAuth(peersController.GetUserPeers))))
 	api.RouterMux.HandleFunc("GET /api/users", instrument("/api/users", middlewares.RequireAdminIP(middlewares.RequireAuth(middlewares.RequireRole("admin", usersController.GetAllUsers)))))
+	api.RouterMux.HandleFunc("GET /api/settings", instrument("/api/settings", middlewares.RequireAdminIP(middlewares.RequireAuth(middlewares.RequireRole("admin", settingsController.GetAll)))))
+	api.RouterMux.HandleFunc("PUT /api/settings/{key}", instrument("/api/settings/{key}", middlewares.RequireAdminIP(middlewares.RequireAuth(middlewares.RequireRole("admin", settingsController.Update)))))
 	// Public auth routes (no RequireAuth or RequireAdminIP)
 	api.RouterMux.HandleFunc("GET /api/auth/identify", instrument("/api/auth/identify", usersController.Identify))
 	api.RouterMux.HandleFunc("POST /api/auth/claim", instrument("/api/auth/claim", usersController.ClaimAccount))

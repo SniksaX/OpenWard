@@ -12,6 +12,7 @@ type AppDB struct {
 	Users       *UsersRepo
 	Peers       *PeersRepo
 	EndpointIPs *EndpointIPsRepo
+	Settings    *SettingsRepo
 }
 
 func InitDB() (*AppDB, error) {
@@ -37,6 +38,7 @@ func InitDB() (*AppDB, error) {
 		Users:       &UsersRepo{db: conn},
 		Peers:       &PeersRepo{db: conn},
 		EndpointIPs: &EndpointIPsRepo{db: conn},
+		Settings:    &SettingsRepo{db: conn},
 	}
 
 	return appDB, nil
