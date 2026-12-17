@@ -104,7 +104,7 @@ func TestCollectorSnapshot(t *testing.T) {
 
 func TestPeerSnapshotHasNoSensitiveFields(t *testing.T) {
 	peerType := reflect.TypeOf(Peer{})
-	wantFields := []string{"Name", "IP", "Zone", "DeviceType", "Endpoint", "LastHandshake", "RX", "TX", "CreatedAt"}
+	wantFields := []string{"ID", "Name", "IP", "Zone", "DeviceType", "Endpoint", "LastHandshake", "RX", "TX", "CreatedAt"}
 	if peerType.NumField() != len(wantFields) {
 		t.Fatalf("Peer has %d fields, want %d", peerType.NumField(), len(wantFields))
 	}

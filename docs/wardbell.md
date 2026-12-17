@@ -69,10 +69,15 @@ future trace input, as noted.
 |---|---|---|---|
 | `isolation_breach` | `mirror_drop_server_to_admin`, `mirror_drop_server_to_humans` | `openward_firewall_drops_total{signal="mirror",rule=...}` | A legitimate server never starts a connection toward a user device. |
 | `lateral` | `lateral_drop_guest_to_all`, `lateral_drop_gamer_to_internal`, `lateral_drop_gamer_to_guest`, `lateral_drop_employee_to_servers`, `lateral_drop_employee_to_humans` | `openward_firewall_drops_total{signal="lateral",rule=...}` | A scan or probe from a user device. |
-| `identity` | `endpoint_changes`, `new_endpoint`, `young_peer` | `openward_peer_endpoint_changes_total`; `openward_peer_endpoint_info`; `young_peer` has no metric yet | Possible stolen key. |
+| `identity` | `endpoint_changes`, `new_endpoint`, `young_peer` | `openward_peer_endpoint_changes_total` (IP changes only); `openward_peer_endpoint_new_ip_total` (new IPs for `new_endpoint`); `openward_peer_endpoint_info`; `young_peer` has no metric yet | Possible stolen key. |
 | `data_movement` | `rx_spike`, `tx_spike` | `openward_peer_receive_bytes_total`, `openward_peer_transmit_bytes_total` | Exfiltration or a large legitimate transfer. |
 | `availability` | `wireguard_scrape_failure`, `firewall_scrape_failure`, `always_on_silent`, `service_down`, `config_sync_failure`, `peer_db_kernel_mismatch` | `openward_wireguard_scrape_success`, `openward_firewall_scrape_success`, `openward_peer_always_on` with handshake age, `openward_service_up`, `openward_wg_config_sync_success`, `openward_wg_peers_db_active` and `openward_wg_peers_kernel` | Tunnel, service or configuration failure. |
 | `host_stress` | `memory_available_low`, `load_high`, `disk_used_high`, `conntrack_high`, `fds_high` | the `openward_host_*` metrics | Host resource pressure as context. |
+
+Endpoint metrics compare IPs only, so a port rebind is not a change. New IPs are
+counted against a placeholder 30 day seen-IP lookback in SQLite, and A-B-A
+flaps within a placeholder 10 minute window; the alert rules for those counters
+are in `docs/observability.md`.
 
 Always-on mapping: a peer is always on only when its zone is `hidden_server` or
 `shared_server`, or its device type is `server`. Desktop, mobile, laptop, admin

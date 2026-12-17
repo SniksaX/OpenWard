@@ -47,6 +47,9 @@ func main() {
 	if err := myDB.Peers.CreateTable(); err != nil {
 		log.Fatalf("Could not create peers table: %v", err)
 	}
+	if err := myDB.EndpointIPs.CreateTable(); err != nil {
+		log.Fatalf("Could not create peer endpoint IPs table: %v", err)
+	}
 	if err := myDB.Users.SeedBootstrapAdmin(); err != nil {
 		log.Fatalf("Could not seed bootstrap admin: %v", err)
 	}

@@ -21,6 +21,7 @@ type LiveSource interface {
 
 // Peer is one active peer as exposed to metrics and to the future MCP server.
 type Peer struct {
+	ID            int `json:"-"`
 	Name          string
 	IP            string
 	Zone          types.NetworkRole
@@ -69,6 +70,7 @@ func (c Collector) Snapshot() (Snapshot, error) {
 
 	for _, peer := range peers {
 		row := Peer{
+			ID:         peer.ID,
 			Name:       peer.Name,
 			IP:         peer.IPAddress,
 			Zone:       peer.NetworkRole,

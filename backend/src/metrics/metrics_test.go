@@ -351,8 +351,11 @@ func TestPeerEndpointInfo(t *testing.T) {
 	if got := labelValue(metric, "endpoint"); got != "203.0.113.7:51820" {
 		t.Fatalf("endpoint_info endpoint = %q, want 203.0.113.7:51820", got)
 	}
-	if len(metric.GetLabel()) != 3 {
-		t.Fatalf("endpoint_info labels = %v, want peer, zone and endpoint", metric.GetLabel())
+	if got := labelValue(metric, "device_type"); got != "desktop" {
+		t.Fatalf("endpoint_info device_type = %q, want desktop", got)
+	}
+	if len(metric.GetLabel()) != 4 {
+		t.Fatalf("endpoint_info labels = %v, want peer, zone, device_type and endpoint", metric.GetLabel())
 	}
 
 	failed := newTestMetrics(peers, nil, errors.New("wgctrl unavailable"))

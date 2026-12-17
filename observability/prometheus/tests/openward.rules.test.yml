@@ -56,29 +56,57 @@ tests:
 
   - interval: 1m
     input_series:
-      - series: 'openward_peer_endpoint_changes_total{peer="alpha",zone="admin"}'
+      - series: 'openward_peer_endpoint_new_ip_total{peer="phone",zone="employee",device_type="mobile"}'
         values: '0+1x10'
     alert_rule_test:
       - eval_time: 10m
-        alertname: OpenWardNewEndpoint
-        exp_alerts:
-          - exp_labels:
-              peer: alpha
-              zone: admin
-              severity: warning
-              signal: endpoint
-            exp_annotations:
-              summary: "Peer endpoint changed"
-              description: "A peer handshaked from a new endpoint in the last 10 minutes. Possible stolen key."
+        alertname: OpenWardNewEndpointIP
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OpenWardServerNewEndpoint
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OpenWardEndpointFlap
+        exp_alerts: []
 
   - interval: 1m
     input_series:
-      - series: 'openward_peer_endpoint_changes_total{peer="alpha",zone="admin"}'
-        values: '0+0x10'
+      - series: 'openward_peer_endpoint_new_ip_total{peer="desk",zone="admin",device_type="desktop"}'
+        values: '0+1x10'
     alert_rule_test:
       - eval_time: 10m
-        alertname: OpenWardNewEndpoint
+        alertname: OpenWardNewEndpointIP
+        exp_alerts:
+          - exp_labels:
+              peer: desk
+              zone: admin
+              device_type: desktop
+              severity: info
+              signal: endpoint
+            exp_annotations:
+              summary: "Peer handshaked from a new IP"
+              description: "A desktop or unknown-device peer handshaked from an endpoint IP not seen in the placeholder 30 day lookback within the last 15 minutes. Mobile new IPs are recorded in metrics only. Placeholder lookback and window, calibrate from recorded traces in v0.8.0."
+      - eval_time: 10m
+        alertname: OpenWardServerNewEndpoint
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_peer_endpoint_new_ip_total{peer="new",zone="guest",device_type="unknown"}'
+        values: '0+1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OpenWardNewEndpointIP
+        exp_alerts:
+          - exp_labels:
+              peer: new
+              zone: guest
+              device_type: unknown
+              severity: info
+              signal: endpoint
+            exp_annotations:
+              summary: "Peer handshaked from a new IP"
+              description: "A desktop or unknown-device peer handshaked from an endpoint IP not seen in the placeholder 30 day lookback within the last 15 minutes. Mobile new IPs are recorded in metrics only. Placeholder lookback and window, calibrate from recorded traces in v0.8.0."
 
   - interval: 1m
     input_series:
@@ -269,29 +297,54 @@ tests:
 
   - interval: 1m
     input_series:
-      - series: 'openward_peer_endpoint_changes_total{peer="alpha",zone="admin"}'
-        values: '100 100 100 100 100 0 0 0 0 0 0'
+      - series: 'openward_peer_endpoint_new_ip_total{peer="srv",zone="hidden_server",device_type="server"}'
+        values: '0+1x10'
     alert_rule_test:
       - eval_time: 10m
-        alertname: OpenWardNewEndpoint
+        alertname: OpenWardServerNewEndpoint
+        exp_alerts:
+          - exp_labels:
+              peer: srv
+              zone: hidden_server
+              device_type: server
+              severity: warning
+              signal: endpoint
+            exp_annotations:
+              summary: "Server peer handshaked from a new IP"
+              description: "A server peer handshaked from an endpoint IP not seen in the placeholder 30 day lookback within the last 15 minutes. Placeholder lookback and window, calibrate from recorded traces in v0.8.0."
+      - eval_time: 10m
+        alertname: OpenWardNewEndpointIP
         exp_alerts: []
 
   - interval: 1m
     input_series:
-      - series: 'openward_peer_endpoint_changes_total{peer="alpha",zone="admin"}'
-        values: '0 3 3 0 0 3 6 9 12'
+      - series: 'openward_peer_endpoint_changes_total{peer="alpha",zone="admin",device_type="desktop"}'
+        values: '0x10'
     alert_rule_test:
-      - eval_time: 13m
-        alertname: OpenWardNewEndpoint
-        exp_alerts:
-          - exp_labels:
-              peer: alpha
-              zone: admin
-              severity: warning
-              signal: endpoint
-            exp_annotations:
-              summary: "Peer endpoint changed"
-              description: "A peer handshaked from a new endpoint in the last 10 minutes. Possible stolen key."
+      - eval_time: 10m
+        alertname: OpenWardEndpointFlap
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OpenWardServerNewEndpoint
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OpenWardNewEndpointIP
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_peer_endpoint_changes_total{peer="alpha",zone="admin",device_type="desktop"}'
+        values: '0+1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OpenWardEndpointFlap
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OpenWardServerNewEndpoint
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OpenWardNewEndpointIP
+        exp_alerts: []
 
   - interval: 1m
     input_series:
@@ -299,16 +352,7 @@ tests:
         values: '1x5'
     alert_rule_test:
       - eval_time: 5m
-        alertname: OpenWardNewEndpoint
-        exp_alerts: []
-
-  - interval: 1m
-    input_series:
-      - series: 'openward_peer_endpoint_changes_total{peer="alpha",zone="admin"}'
-        values: '0x2'
-    alert_rule_test:
-      - eval_time: 2m
-        alertname: OpenWardNewEndpoint
+        alertname: OpenWardEndpointFlap
         exp_alerts: []
 
   - interval: 1m
@@ -424,20 +468,21 @@ tests:
 
   - interval: 1m
     input_series:
-      - series: 'openward_peer_endpoint_changes_total{peer="alpha",zone="admin"}'
-        values: '98 98 98 98 98 100 0 3 3 3 3 3'
+      - series: 'openward_peer_endpoint_flaps_total{peer="phone",zone="employee",device_type="mobile"}'
+        values: '0+1x10'
     alert_rule_test:
-      - eval_time: 8m
-        alertname: OpenWardNewEndpoint
+      - eval_time: 10m
+        alertname: OpenWardEndpointFlap
         exp_alerts:
           - exp_labels:
-              peer: alpha
-              zone: admin
+              peer: phone
+              zone: employee
+              device_type: mobile
               severity: warning
               signal: endpoint
             exp_annotations:
-              summary: "Peer endpoint changed"
-              description: "A peer handshaked from a new endpoint in the last 10 minutes. Possible stolen key."
+              summary: "Peer endpoint flap"
+              description: "A peer endpoint IP alternated A-B-A within the placeholder 10 minute flap window (counted over the last 15 minutes), for any device type. Placeholder windows, calibrate from recorded traces in v0.8.0."
 
   - interval: 1m
     input_series:

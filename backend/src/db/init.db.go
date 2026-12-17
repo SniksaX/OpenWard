@@ -8,9 +8,10 @@ import (
 )
 
 type AppDB struct {
-	SQL   *sql.DB
-	Users *UsersRepo
-	Peers *PeersRepo
+	SQL         *sql.DB
+	Users       *UsersRepo
+	Peers       *PeersRepo
+	EndpointIPs *EndpointIPsRepo
 }
 
 func InitDB() (*AppDB, error) {
@@ -32,9 +33,10 @@ func InitDB() (*AppDB, error) {
 	}
 
 	appDB := &AppDB{
-		SQL:   conn,
-		Users: &UsersRepo{db: conn},
-		Peers: &PeersRepo{db: conn},
+		SQL:         conn,
+		Users:       &UsersRepo{db: conn},
+		Peers:       &PeersRepo{db: conn},
+		EndpointIPs: &EndpointIPsRepo{db: conn},
 	}
 
 	return appDB, nil

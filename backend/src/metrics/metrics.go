@@ -31,7 +31,9 @@ type Metrics struct {
 }
 
 // New creates a private registry and registers the peer and HTTP metrics.
-func New(collector stats.Collector) *Metrics {
+// An optional EndpointIPStore persists seen endpoint IPs; without one the
+// collector uses an in-memory table.
+func New(collector stats.Collector, endpointStores ...EndpointIPStore) *Metrics {
 	registry := prometheus.NewRegistry()
 	peerMetrics := newPeerCollector(collector)
 	httpDuration := prometheus.NewHistogramVec(prometheus.HistogramOpts{
@@ -39,7 +41,7 @@ func New(collector stats.Collector) *Metrics {
 		Help:    "Duration of instrumented HTTP requests in seconds.",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"route", "method", "code"})
-	endpointChanges := newEndpointChangeCollector(collector)
+	endpointChanges := newEndpointChangeCollector(collector, endpointStores...)
 	denials := newDenialCollector()
 	registry.MustRegister(peerMetrics, httpDuration, endpointChanges, denials)
 	return &Metrics{registry: registry, httpDuration: httpDuration, peerMetrics: peerMetrics}
@@ -134,7 +136,7 @@ func newPeerCollector(collector stats.Collector) *peerCollector {
 		endpointInfo: prometheus.NewDesc(
 			"openward_peer_endpoint_info",
 			"Current WireGuard endpoint for an active peer; the value is 1 and the endpoint is the label.",
-			[]string{"peer", "zone", "endpoint"}, nil,
+			[]string{"peer", "zone", "device_type", "endpoint"}, nil,
 		),
 	}
 }
@@ -205,7 +207,7 @@ func (c *peerCollector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(c.receiveBytes, prometheus.CounterValue, float64(peer.RX), labels...)
 		ch <- prometheus.MustNewConstMetric(c.transmitBytes, prometheus.CounterValue, float64(peer.TX), labels...)
 		if peer.Endpoint != "" {
-			ch <- prometheus.MustNewConstMetric(c.endpointInfo, prometheus.GaugeValue, 1, peer.Name, string(peer.Zone), peer.Endpoint)
+			ch <- prometheus.MustNewConstMetric(c.endpointInfo, prometheus.GaugeValue, 1, peer.Name, string(peer.Zone), endpointDeviceType(peer.DeviceType), peer.Endpoint)
 		}
 	}
 }

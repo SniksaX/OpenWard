@@ -24,10 +24,29 @@ route:
     - receiver: "null"
       matchers:
         - 'signal="spike"'
+    - receiver: email-digest
+      matchers:
+        - 'severity="info"'
+      group_by:
+        - alertname
+      group_wait: 10m
+      group_interval: 6h
+      repeat_interval: 24h
+    - receiver: email-noresolve
+      matchers:
+        - 'severity="warning"'
 
 receivers:
   - name: email
     email_configs:
       - to: '${ALERT_TO}'
         send_resolved: true
+  - name: email-digest
+    email_configs:
+      - to: '${ALERT_TO}'
+        send_resolved: false
+  - name: email-noresolve
+    email_configs:
+      - to: '${ALERT_TO}'
+        send_resolved: false
   - name: "null"

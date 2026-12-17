@@ -20,14 +20,35 @@ groups:
           summary: "Lateral attempt drops above threshold"
           description: "Summed lateral drop increases for one rule exceeded the placeholder threshold over 10 minutes."
 
-      - alert: OpenWardNewEndpoint
-        expr: increase(openward_peer_endpoint_changes_total[10m]) > 0
+      - alert: OpenWardEndpointFlap
+        # placeholder windows, calibrate from recorded traces in v0.8.0
+        expr: increase(openward_peer_endpoint_flaps_total[15m]) > 0
         labels:
           severity: warning
           signal: endpoint
         annotations:
-          summary: "Peer endpoint changed"
-          description: "A peer handshaked from a new endpoint in the last 10 minutes. Possible stolen key."
+          summary: "Peer endpoint flap"
+          description: "A peer endpoint IP alternated A-B-A within the placeholder 10 minute flap window (counted over the last 15 minutes), for any device type. Placeholder windows, calibrate from recorded traces in v0.8.0."
+
+      - alert: OpenWardServerNewEndpoint
+        # placeholder lookback and window, calibrate from recorded traces in v0.8.0
+        expr: increase(openward_peer_endpoint_new_ip_total{device_type="server"}[15m]) > 0
+        labels:
+          severity: warning
+          signal: endpoint
+        annotations:
+          summary: "Server peer handshaked from a new IP"
+          description: "A server peer handshaked from an endpoint IP not seen in the placeholder 30 day lookback within the last 15 minutes. Placeholder lookback and window, calibrate from recorded traces in v0.8.0."
+
+      - alert: OpenWardNewEndpointIP
+        # placeholder lookback and window, calibrate from recorded traces in v0.8.0
+        expr: increase(openward_peer_endpoint_new_ip_total{device_type=~"desktop|unknown"}[15m]) > 0
+        labels:
+          severity: info
+          signal: endpoint
+        annotations:
+          summary: "Peer handshaked from a new IP"
+          description: "A desktop or unknown-device peer handshaked from an endpoint IP not seen in the placeholder 30 day lookback within the last 15 minutes. Mobile new IPs are recorded in metrics only. Placeholder lookback and window, calibrate from recorded traces in v0.8.0."
 
       - alert: OpenWardTrafficSpike
         # placeholder, calibrate from recorded traces in v0.8.0
