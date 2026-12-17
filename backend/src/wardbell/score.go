@@ -192,14 +192,15 @@ FloorLoop:
 	}
 
 	return Output{
-		Score:        total,
-		Confidence:   c.confidence(window, familiesFired),
-		Uncalibrated: uncalibrated,
-		Band:         band,
-		FloorApplied: floorApplied,
-		FloorFamily:  floorFamily,
-		Families:     families,
-		Filters:      filters,
+		Score:             total,
+		Confidence:        c.confidence(window, families, familiesFired),
+		ConfidencePartial: window.ConfidencePartial,
+		Uncalibrated:      uncalibrated,
+		Band:              band,
+		FloorApplied:      floorApplied,
+		FloorFamily:       floorFamily,
+		Families:          families,
+		Filters:           filters,
 	}, nil
 }
 
@@ -234,24 +235,65 @@ func bandForScore(score float64, bands Bands) string {
 	}
 }
 
-// confidence is a placeholder weighted mean of four saturating terms. A single
-// short blip with one peer, one sample and one family stays low.
-func (c Config) confidence(window Window, familiesFired int) float64 {
-	peers := 0
-	for _, family := range c.FamilyOrder {
-		if count := window.PeersInvolved[family]; count > peers {
-			peers = count
+// confidence is a placeholder weighted mean computed per contributing family
+// and then weighted by each family's score contribution. Per-family terms are:
+// duration of the current nonzero run / duration_full_seconds, peers involved
+// in that family / peers_full (when peers are meaningful for the family),
+// actual evaluation points with data / samples_full, and families fired /
+// families_full (unchanged, shared by every family). For availability,
+// host_stress, lateral and isolation_breach the peers term is not applicable:
+// it is dropped and the remaining weights are renormalized.
+func (c Config) confidence(window Window, families []FamilyScore, familiesFired int) float64 {
+	if familiesFired == 0 {
+		return 0
+	}
+	familyTerm := clamp(float64(familiesFired)/c.Confidence.FamiliesFull, 0, 1)
+	weighted := 0.0
+	weightTotal := 0.0
+	for _, family := range families {
+		if family.X <= 0 {
+			continue
+		}
+		durationSeconds := window.DurationSeconds
+		if value, ok := window.FamilyDurationSeconds[family.ID]; ok {
+			durationSeconds = value
+		}
+		samples := window.Samples
+		if value, ok := window.FamilySamples[family.ID]; ok {
+			samples = value
+		}
+		durationTerm := clamp(float64(durationSeconds)/c.Confidence.DurationFullSeconds, 0, 1)
+		samplesTerm := clamp(float64(samples)/c.Confidence.SamplesFull, 0, 1)
+		value := durationTerm*c.Confidence.DurationWeight +
+			samplesTerm*c.Confidence.SamplesWeight +
+			familyTerm*c.Confidence.FamiliesWeight
+		weight := c.Confidence.DurationWeight + c.Confidence.SamplesWeight + c.Confidence.FamiliesWeight
+		if confidencePeersApplicable(family.ID) {
+			peerTerm := clamp(float64(window.PeersInvolved[family.ID])/c.Confidence.PeersFull, 0, 1)
+			value += peerTerm * c.Confidence.PeersWeight
+			weight += c.Confidence.PeersWeight
+		}
+		familyConfidence := clamp(value/weight, 0, 1)
+		if family.Score > 0 {
+			weighted += familyConfidence * family.Score
+			weightTotal += family.Score
 		}
 	}
-	duration := clamp(float64(window.DurationSeconds)/c.Confidence.DurationFullSeconds, 0, 1)
-	peerTerm := clamp(float64(peers)/c.Confidence.PeersFull, 0, 1)
-	samples := clamp(float64(window.Samples)/c.Confidence.SamplesFull, 0, 1)
-	families := clamp(float64(familiesFired)/c.Confidence.FamiliesFull, 0, 1)
-	value := duration*c.Confidence.DurationWeight +
-		peerTerm*c.Confidence.PeersWeight +
-		samples*c.Confidence.SamplesWeight +
-		families*c.Confidence.FamiliesWeight
-	return clamp(value, 0, 1)
+	if weightTotal == 0 {
+		return 0
+	}
+	return clamp(weighted/weightTotal, 0, 1)
+}
+
+// confidencePeersApplicable reports whether the number of peers involved is a
+// meaningful confidence signal for a family.
+func confidencePeersApplicable(family string) bool {
+	switch family {
+	case "availability", "host_stress", "lateral", "isolation_breach":
+		return false
+	default:
+		return true
+	}
 }
 
 // rawIDF is the unnormalized placeholder inverse document frequency.
@@ -313,6 +355,22 @@ func validateWindow(c Config, window Window) error {
 	}
 	if window.Samples < 0 {
 		return errors.New("wardbell: window samples must be non-negative")
+	}
+	for family, seconds := range window.FamilyDurationSeconds {
+		if _, ok := c.Families[family]; !ok {
+			return fmt.Errorf("wardbell: unknown family %q in family_duration_seconds", family)
+		}
+		if seconds < 0 {
+			return fmt.Errorf("wardbell: family_duration_seconds[%q] must be non-negative", family)
+		}
+	}
+	for family, samples := range window.FamilySamples {
+		if _, ok := c.Families[family]; !ok {
+			return fmt.Errorf("wardbell: unknown family %q in family_samples", family)
+		}
+		if samples < 0 {
+			return fmt.Errorf("wardbell: family_samples[%q] must be non-negative", family)
+		}
 	}
 	for family, count := range window.Context.SleepingLaptopPeersInvolved {
 		if _, ok := c.Families[family]; !ok {

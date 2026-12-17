@@ -129,11 +129,11 @@
       "samples": "max(count_over_time(openward_peers_active[{{window}}]))"
     },
     "identity": {
-      "peers_involved": "count(openward_peer_always_on)",
+      "peers_involved": "count(count by (peer) (increase(openward_peer_endpoint_changes_total[{{window}}]) > 0) or count by (peer) (openward_peer_age_seconds < 3600))",
       "samples": "max(count_over_time(openward_peers_active[{{window}}]))"
     },
     "data_movement": {
-      "peers_involved": "count(openward_peer_always_on)",
+      "peers_involved": "count(count by (peer) (rate(openward_peer_receive_bytes_total[{{window}}]) > 0) or count by (peer) (rate(openward_peer_transmit_bytes_total[{{window}}]) > 0))",
       "samples": "max(count_over_time(openward_peers_active[{{window}}]))"
     },
     "availability": {

@@ -29,7 +29,14 @@ type Window struct {
 	PeersInvolved   map[string]int `json:"peers_involved"`
 	DurationSeconds int            `json:"duration_seconds"`
 	Samples         int            `json:"samples"`
-	Context         Context        `json:"context"`
+	// FamilyDurationSeconds and FamilySamples optionally override the global
+	// duration and samples for one family. Missing entries use DurationSeconds
+	// and Samples, so synthetic traces and older callers keep the global input.
+	FamilyDurationSeconds map[string]int `json:"family_duration_seconds,omitempty"`
+	FamilySamples         map[string]int `json:"family_samples,omitempty"`
+	// ConfidencePartial marks confidence computed without full history.
+	ConfidencePartial bool    `json:"confidence_partial,omitempty"`
+	Context           Context `json:"context"`
 }
 
 // SignalScore is the scored form of one observed signal.
@@ -58,14 +65,15 @@ type FilterApplication struct {
 
 // Output is the deterministic scoring result.
 type Output struct {
-	Score        float64             `json:"score"`
-	Confidence   float64             `json:"confidence"`
-	Uncalibrated bool                `json:"uncalibrated"`
-	Band         string              `json:"band"`
-	FloorApplied bool                `json:"floor_applied"`
-	FloorFamily  string              `json:"floor_family,omitempty"`
-	Families     []FamilyScore       `json:"families"`
-	Filters      []FilterApplication `json:"filters"`
+	Score             float64             `json:"score"`
+	Confidence        float64             `json:"confidence"`
+	ConfidencePartial bool                `json:"confidence_partial,omitempty"`
+	Uncalibrated      bool                `json:"uncalibrated"`
+	Band              string              `json:"band"`
+	FloorApplied      bool                `json:"floor_applied"`
+	FloorFamily       string              `json:"floor_family,omitempty"`
+	Families          []FamilyScore       `json:"families"`
+	Filters           []FilterApplication `json:"filters"`
 }
 
 // JSON renders the output deterministically. Slices are in config order and no
