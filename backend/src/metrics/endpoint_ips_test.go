@@ -1,8 +1,12 @@
 package metrics
 
 import (
+	"bytes"
 	"errors"
+	"log"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -323,5 +327,92 @@ func TestEndpointOldIPIsPrunedAndCountsNewAfterLookback(t *testing.T) {
 	}
 	if oldCount != 0 || newCount != 1 {
 		t.Fatalf("pruned rows old=%d new=%d, want 0 and 1", oldCount, newCount)
+	}
+}
+
+type toggledEndpointStore struct {
+	err error
+}
+
+func (s *toggledEndpointStore) ObserveEndpointIP(int, string, time.Time, time.Duration) (bool, error) {
+	return false, s.err
+}
+
+func TestEndpointStoreErrorRateLimited(t *testing.T) {
+	var buffer bytes.Buffer
+	log.SetOutput(&buffer)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	base := time.Unix(1800000000, 0)
+	now := base
+	source := staticEndpointSource{snapshot: stats.Snapshot{Peers: []stats.Peer{
+		endpointIPPeer(1, "alpha", "10.200.200.2", types.Mobile, "203.0.113.1:51820"),
+	}}}
+	store := &toggledEndpointStore{err: errors.New("store unavailable")}
+	collector := newEndpointChangeCollector(source, store)
+	collector.now = func() time.Time { return now }
+	scrape := func() {
+		_ = gatherEndpointMetric(t, collector, "openward_peer_endpoint_changes_total")
+	}
+	errorLines := func() int { return strings.Count(buffer.String(), "endpoint IP store error") }
+	recoveryLines := func() int { return strings.Count(buffer.String(), "endpoint IP store recovered") }
+
+	scrape()
+	if errorLines() != 1 {
+		t.Fatalf("first error lines = %d, want 1: %q", errorLines(), buffer.String())
+	}
+	for i := 0; i < 3; i++ {
+		now = now.Add(15 * time.Second)
+		scrape()
+	}
+	if errorLines() != 1 {
+		t.Fatalf("error lines within 5 minutes = %d, want 1: %q", errorLines(), buffer.String())
+	}
+
+	now = base.Add(5 * time.Minute)
+	scrape()
+	if errorLines() != 2 {
+		t.Fatalf("error lines at 5 minutes = %d, want 2: %q", errorLines(), buffer.String())
+	}
+	if !strings.Contains(buffer.String(), "3 suppressed errors since last log") {
+		t.Fatalf("5 minute log missing suppressed count: %q", buffer.String())
+	}
+
+	now = base.Add(5*time.Minute + 15*time.Second)
+	scrape()
+	now = base.Add(5*time.Minute + 30*time.Second)
+	scrape()
+	now = base.Add(10 * time.Minute)
+	scrape()
+	if errorLines() != 3 {
+		t.Fatalf("error lines at 10 minutes = %d, want 3: %q", errorLines(), buffer.String())
+	}
+	if !strings.Contains(buffer.String(), "2 suppressed errors since last log") {
+		t.Fatalf("second 5 minute log missing suppressed count: %q", buffer.String())
+	}
+
+	store.err = nil
+	now = base.Add(10*time.Minute + 15*time.Second)
+	scrape()
+	if recoveryLines() != 1 {
+		t.Fatalf("recovery lines = %d, want 1: %q", recoveryLines(), buffer.String())
+	}
+	if !strings.Contains(buffer.String(), "endpoint IP store recovered (0 suppressed errors)") {
+		t.Fatalf("recovery log missing: %q", buffer.String())
+	}
+
+	// A successful scrape must not repeat the recovery line.
+	now = now.Add(15 * time.Second)
+	scrape()
+	if recoveryLines() != 1 {
+		t.Fatalf("recovery repeated: %q", buffer.String())
+	}
+
+	// A new error period logs its first error again.
+	store.err = errors.New("store down again")
+	now = now.Add(15 * time.Second)
+	scrape()
+	if errorLines() != 4 {
+		t.Fatalf("new error period lines = %d, want 4: %q", errorLines(), buffer.String())
 	}
 }
