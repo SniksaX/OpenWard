@@ -17,6 +17,10 @@ const (
 	// A-B-A endpoint sequence is a flap.
 	endpointIPLookback = 30 * 24 * time.Hour
 	endpointFlapWindow = 10 * time.Minute
+	// endpointStoreErrorLogInterval limits endpoint IP store error logs. The
+	// first error is logged, then one line per interval with a suppressed count,
+	// and one line when the store recovers.
+	endpointStoreErrorLogInterval = 5 * time.Minute
 )
 
 // EndpointIPStore records endpoint IPs across process restarts.
@@ -42,6 +46,10 @@ type endpointChangeCollector struct {
 	state map[string]*endpointState
 	// memory is the fallback seen-IP table when no persistent store is wired.
 	memory map[int]map[string]time.Time
+
+	storeErrActive     bool
+	storeErrLastLog    time.Time
+	storeErrSuppressed int
 
 	descChanges *prometheus.Desc
 	descNewIP   *prometheus.Desc
@@ -137,6 +145,37 @@ func (c *endpointChangeCollector) observeIP(peerID int, ip string, now time.Time
 	return hadAny, nil
 }
 
+// noteStoreError logs the first store error, then at most one line per
+// endpointStoreErrorLogInterval with the number of suppressed errors.
+func (c *endpointChangeCollector) noteStoreError(now time.Time, peerName string, err error) {
+	if !c.storeErrActive {
+		c.storeErrActive = true
+		c.storeErrLastLog = now
+		c.storeErrSuppressed = 0
+		log.Printf("endpoint IP store error for peer %q: %v", peerName, err)
+		return
+	}
+	if now.Sub(c.storeErrLastLog) >= endpointStoreErrorLogInterval {
+		log.Printf("endpoint IP store error for peer %q: %v (%d suppressed errors since last log)", peerName, err, c.storeErrSuppressed)
+		c.storeErrLastLog = now
+		c.storeErrSuppressed = 0
+		return
+	}
+	c.storeErrSuppressed++
+}
+
+// noteStoreRecovered logs one line when a scrape with store attempts succeeds
+// after an error period.
+func (c *endpointChangeCollector) noteStoreRecovered() {
+	if !c.storeErrActive {
+		return
+	}
+	log.Printf("endpoint IP store recovered (%d suppressed errors)", c.storeErrSuppressed)
+	c.storeErrActive = false
+	c.storeErrLastLog = time.Time{}
+	c.storeErrSuppressed = 0
+}
+
 // Collect implements prometheus.Collector.
 func (c *endpointChangeCollector) Collect(ch chan<- prometheus.Metric) {
 	c.mu.Lock()
@@ -147,6 +186,8 @@ func (c *endpointChangeCollector) Collect(ch chan<- prometheus.Metric) {
 		return
 	}
 	now := c.now()
+	storeAttempted := false
+	storeFailed := false
 
 	active := make(map[string]bool, len(snapshot.Peers))
 	for _, peer := range snapshot.Peers {
@@ -173,9 +214,11 @@ func (c *endpointChangeCollector) Collect(ch chan<- prometheus.Metric) {
 			continue
 		}
 
+		storeAttempted = true
 		isNew, err := c.observeIP(peer.ID, ip, now)
 		if err != nil {
-			log.Printf("endpoint IP store error for peer %q: %v", peer.Name, err)
+			storeFailed = true
+			c.noteStoreError(now, peer.Name, err)
 		} else if isNew {
 			state.newIPs++
 		}
@@ -193,6 +236,10 @@ func (c *endpointChangeCollector) Collect(ch chan<- prometheus.Metric) {
 			state.lastChange = now
 			state.currentIP = ip
 		}
+	}
+
+	if storeAttempted && !storeFailed {
+		c.noteStoreRecovered()
 	}
 
 	for key := range c.state {
