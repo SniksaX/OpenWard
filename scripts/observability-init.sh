@@ -94,6 +94,11 @@ listener_lines() {
   ss -ltn 2>/dev/null | grep -E "[:.]$port([[:space:]]|$)" || true
 }
 
+prometheus_container_running() {
+  command -v docker >/dev/null 2>&1 || return 1
+  docker compose -f "$root/docker-compose.observability.yml" ps --status running --services 2>/dev/null | grep -qx prometheus
+}
+
 umask 077
 
 if [[ "$mode" == "check" ]]; then
@@ -152,7 +157,12 @@ if [[ "$mode" == "check" ]]; then
       problems=1
     fi
   else
-    echo "note: $rendered_prometheus_config is not rendered yet; run ./scripts/render-prometheus.sh before starting the stack" >&2
+    if prometheus_container_running; then
+      echo "problem: $rendered_prometheus_config is not rendered and Prometheus is running; its bind mount points to a missing file. Run ./scripts/render-prometheus.sh, then restart Prometheus manually." >&2
+      problems=1
+    else
+      echo "note: $rendered_prometheus_config is not rendered yet; run ./scripts/render-prometheus.sh before starting the stack" >&2
+    fi
   fi
 
   if [[ "$vpn_bind_set" == "true" ]] && ! valid_obs_vpn_bind "$obs_vpn_bind"; then
@@ -223,6 +233,9 @@ if [[ "$mode" == "check-running" ]]; then
   }
 
   running="$(docker compose -f "$root/docker-compose.observability.yml" ps --status running --services 2>/dev/null || true)"
+  if printf '%s\n' "$running" | grep -qx prometheus && ! path_exists "$rendered_prometheus_config"; then
+    fail "Prometheus is running but $rendered_prometheus_config is missing; run ./scripts/render-prometheus.sh, then restart Prometheus manually"
+  fi
   for service in prometheus alertmanager grafana; do
     if printf '%s\n' "$running" | grep -qx "$service"; then
       pass "service $service is running"
