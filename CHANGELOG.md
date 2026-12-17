@@ -25,7 +25,7 @@ All notable changes to OpenWard are documented in this file.
 
 - Wardbell fault-injection scripts for labeled `service_down`, `idle_control`, `manual_traffic` and `manual_endpoint_change` traces, with dry-run defaults, nginx restoration traps and JSON run files under `~/wardbell-runs/`; mirror and lateral drop scenarios are not implemented because there is no server peer.
 - Endpoint metrics compare IP addresses only; `openward_peer_endpoint_changes_total` no longer counts port-only rebinds and all endpoint metrics carry the `device_type` label. New counters `openward_peer_endpoint_new_ip_total` (SQLite `peer_endpoint_ips` lookback, placeholder 30 days, pruned) and `openward_peer_endpoint_flaps_total` (A-B-A within a placeholder 10 minutes) were added.
-- `OpenWardNewEndpoint` was replaced by `OpenWardEndpointFlap` (warning, every device), `OpenWardServerNewEndpoint` (warning, server), and `OpenWardNewEndpointIP` (info, desktop or unknown). Mobile new IPs are recorded in metrics but do not page on their own; see the trade-off in `docs/observability.md`.
+- The previous new-endpoint alert was replaced by `OpenWardEndpointFlap` (warning, every device), `OpenWardServerNewEndpoint` (warning, server), and `OpenWardNewEndpointIP` (info, desktop or unknown). Mobile new IPs are recorded in metrics but do not page on their own; see the trade-off in `docs/observability.md`.
 - Alertmanager routes add `email-digest` for info alerts (grouped per alertname, 10 minute wait, 6 hour interval, 24 hour repeat, no resolved mail) and `email-noresolve` for remaining warnings; Wardbell and critical alerts keep immediate email with resolved mail. Wardbell's `new_endpoint` query now uses `openward_peer_endpoint_new_ip_total`.
 ### Changed
 
