@@ -19,6 +19,17 @@ run_init() {
   printf '%s\n' "$input" | OBS_SKIP_CHOWN=1 OBS_SECRETS_DIR="$secrets_dir" bash "$script" >"$out" 2>"$err"
 }
 
+mkdir -p "$temporary/bin"
+cat >"$temporary/bin/ip" <<'FAKE'
+#!/usr/bin/env bash
+if [[ "$*" == *"addr"* ]]; then
+  printf '2: wg0    inet 10.200.200.20/24 scope global wg0\n'
+fi
+exit 0
+FAKE
+chmod +x "$temporary/bin/ip"
+export PATH="$temporary/bin:$PATH"
+
 secrets="$temporary/secrets"
 run_init "$secrets" "test-smtp-password" "$temporary/out1" "$temporary/err1"
 for name in metrics_token grafana_admin_password smtp_password; do
@@ -72,13 +83,13 @@ check_bind() {
   OBS_VPN_BIND="$bind" OBS_SKIP_CHOWN=1 OBS_SECRETS_DIR="$secrets" OBS_RENDERED_CONFIG="$rendered" bash "$script" --check
 }
 
-for bind in 127.0.0.1 127.0.0.2 10.200.200.1; do
+for bind in 127.0.0.1 127.0.0.2 10.200.200.1 10.200.200.20; do
   if ! check_bind "$bind" >"$temporary/bind_ok" 2>&1; then
     fail "check mode rejected accepted OBS_VPN_BIND=$bind: $(cat "$temporary/bind_ok")"
   fi
 done
 
-for bind in "" 0.0.0.0 "::" 10.200.200.2 192.168.1.5 example.com; do
+for bind in "" 0.0.0.0 "::" 10.200.200.2 10.200.200.21 192.168.1.5 example.com; do
   if check_bind "$bind" >"$temporary/bind_bad" 2>&1; then
     fail "check mode accepted invalid OBS_VPN_BIND=$bind"
   fi

@@ -18,6 +18,15 @@ exit 0
 FAKE
 chmod +x "$temporary/bin/docker"
 
+cat >"$temporary/bin/ip" <<'FAKE'
+#!/usr/bin/env bash
+if [[ "$*" == *"addr"* ]]; then
+  printf '2: wg0    inet 10.200.200.20/24 scope global wg0\n'
+fi
+exit 0
+FAKE
+chmod +x "$temporary/bin/ip"
+
 fake_log="$temporary/docker.args"
 env_file="$temporary/observability.env"
 cat >"$env_file" <<EOF
@@ -62,12 +71,12 @@ if grep -qF -- "--env-file" "$fake_log"; then
 fi
 grep -qF -- "$expected_compose ps" "$fake_log" || fail "unexpected default compose arguments: $(cat "$fake_log")"
 
-for bind in 127.0.0.1 127.0.0.2 10.200.200.1; do
+for bind in 127.0.0.1 127.0.0.2 10.200.200.1 10.200.200.20; do
   run_wrapper set "$bind" "$temporary/missing.env" ps
   [[ "$status" == "0" ]] || fail "accepted binding $bind was rejected"
 done
 
-for bind in 0.0.0.0 "" "::" 10.200.200.2 192.168.1.5 example.com; do
+for bind in 0.0.0.0 "" "::" 10.200.200.2 10.200.200.21 192.168.1.5 example.com; do
   run_wrapper set "$bind" "$temporary/missing.env" ps
   [[ "$status" != "0" ]] || fail "invalid binding '$bind' was accepted"
   grep -q "OBS_VPN_BIND" "$temporary/err" || fail "missing OBS_VPN_BIND message for '$bind'"
