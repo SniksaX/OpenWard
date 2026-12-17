@@ -1,9 +1,11 @@
 'use client'
 
+import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
-import { Network, Users } from 'lucide-react'
+import { Network, Settings, Users } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
+import { getJwtRole } from '@/lib/auth'
 
 const navItems = [
   {
@@ -20,10 +22,24 @@ const navItems = [
   },
 ]
 
+const settingsItem = {
+  href: '/dashboard/settings',
+  label: 'Settings',
+  icon: Settings,
+  prefix: '>_',
+}
+
 export function DashboardSidebar() {
   const pathname = usePathname()
+  const [isAdmin, setIsAdmin] = useState(false)
+
+  useEffect(() => {
+    setIsAdmin(getJwtRole() === 'admin')
+  }, [])
+
   // The static export uses trailingSlash, so pathname is usually "/dashboard/".
   const normalizedPath = pathname.replace(/\/+$/, '') || '/'
+  const items = isAdmin ? [...navItems, settingsItem] : navItems
 
   return (
     <aside className="w-64 border-r border-border bg-black/20 flex flex-col">
@@ -34,7 +50,7 @@ export function DashboardSidebar() {
         </div>
 
         <nav className="space-y-1">
-          {navItems.map((item) => {
+          {items.map((item) => {
             const isActive =
               item.href === '/dashboard'
                 ? normalizedPath === '/dashboard' || normalizedPath === '/peers'

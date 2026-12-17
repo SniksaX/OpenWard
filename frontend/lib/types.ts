@@ -124,3 +124,36 @@ export interface JwtClaims {
   role?: string
   exp?: number
 }
+
+export type SettingKey =
+  | 'metrics_allowed_ips'
+  | 'grafana_url'
+  | 'prometheus_url'
+  | 'alertmanager_url'
+
+export type SettingSource = 'db' | 'env' | 'default'
+
+export interface SettingView {
+  value: string
+  source: SettingSource
+}
+
+export interface SettingsAuditEntry {
+  id: number
+  key: string
+  old_value: string | null
+  new_value: string | null
+  actor: string
+  at: number
+}
+
+export interface SettingsResponse {
+  settings: Record<SettingKey, SettingView>
+  audit: SettingsAuditEntry[]
+}
+
+export interface SettingsUpdateResponse {
+  key: SettingKey
+  value: string
+  source: SettingSource
+}
