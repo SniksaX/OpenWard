@@ -115,6 +115,10 @@ sudo wg show wg0 peers | wc -l
 `healthCheck` must return HTTP 200, and the peer count must match the number you
 recorded before the upgrade. If either check fails, roll back.
 
+Upgrading from a release before 0.8.0 adds the `users.token_version` column at
+startup and invalidates every existing dashboard session: all users must log in
+again. Rolling back to an older binary keeps working with the new column.
+
 ### 4. Roll back
 
 ```bash
