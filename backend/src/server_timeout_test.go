@@ -7,7 +7,7 @@ import (
 )
 
 func TestHTTPServerTimeouts(t *testing.T) {
-	srv := newHTTPServer(http.NotFoundHandler())
+	srv := newHTTPServer(defaultListenAddr, http.NotFoundHandler())
 	if srv.ReadHeaderTimeout != 10*time.Second {
 		t.Fatalf("ReadHeaderTimeout=%s", srv.ReadHeaderTimeout)
 	}

@@ -68,8 +68,11 @@ sudo ufw allow from 10.200.200.0/24 to any port 4444 proto tcp comment 'OpenWard
 sudo ufw status numbered
 ```
 
-Since the service binds `0.0.0.0`, this rule is the only thing keeping the
-dashboard private. Confirm it is in place before the first start.
+Since the service binds `0.0.0.0` by default, this rule is the only thing
+keeping the dashboard private. Confirm it is in place before the first start.
+To bind only the tunnel address instead, set
+`OPENWARD_LISTEN_ADDR=10.200.200.1:4444`; `wg0` must then be up before OpenWard
+starts, otherwise the bind fails and the service exits.
 
 ## 6. Environment
 
@@ -92,6 +95,7 @@ regenerated from it, and an empty database means zero peers.
 | `CORS_ORIGIN` | no | **dev-only**; comma-separated exact origins; unset in production |
 | `DB_PATH` | no | default `./database.db` |
 | `SERVE_DIR` | no | default `./dist` |
+| `OPENWARD_LISTEN_ADDR` | no | API listen address as `host:port`, default `:4444`; the host may be empty, the port must be 1 to 65535; an invalid value stops startup |
 | `WG_SERVER_PRIVATE_KEY` | yes | must match the live interface - see the coherence check |
 | `WG_SERVER_PUBLIC_KEY` | yes | same |
 | `WG_SERVER_ENDPOINT` | yes | public `host:port` clients dial; UDP 51820 must be reachable |

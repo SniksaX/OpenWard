@@ -1,10 +1,12 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"openward/src/db"
 	"openward/src/firewall"
@@ -16,8 +18,13 @@ import (
 	"openward/src/services"
 	"openward/src/utils"
 	"os"
+	"strconv"
 	"time"
 )
+
+// defaultListenAddr is the API listen address when OPENWARD_LISTEN_ADDR is
+// empty or unset.
+const defaultListenAddr = ":4444"
 
 // version is stamped at build time with -ldflags "-X main.version=v0.4.2".
 var version = "dev"
@@ -28,6 +35,10 @@ func main() {
 		return
 	}
 	if err := utils.InitSecret(); err != nil {
+		log.Fatal(err)
+	}
+	addr, err := listenAddrFromEnv(os.Getenv)
+	if err != nil {
 		log.Fatal(err)
 	}
 	if err := utils.InitWireGuard(); err != nil {
@@ -63,7 +74,7 @@ func main() {
 	registerHostMetrics(router, myDB)
 	startMCP(myDB)
 
-	srv := newHTTPServer(middlewares.CORS(router.RouterMux))
+	srv := newHTTPServer(addr, middlewares.CORS(router.RouterMux))
 	fmt.Println("server starting on port", srv.Addr)
 	if err := srv.ListenAndServe(); err != nil {
 		log.Fatal(err)
@@ -95,7 +106,7 @@ func registerHostMetrics(router *routers.TypeRouter, app *db.AppDB) {
 }
 
 // startMCP starts the optional read-only MCP server. Any configuration or bind
-// failure is logged and never stops the dashboard API on :4444.
+// failure is logged and never stops the dashboard API.
 func startMCP(app *db.AppDB) {
 	cfg, err := mcpserver.ConfigFromEnv(os.Getenv)
 	if err != nil {
@@ -132,9 +143,38 @@ func showVersion(args []string) bool {
 	return *show
 }
 
-func newHTTPServer(handler http.Handler) *http.Server {
+// listenAddrFromEnv returns the API listen address from OPENWARD_LISTEN_ADDR,
+// or defaultListenAddr when it is empty. The value must be host:port (the host
+// may be empty) with a numeric port between 1 and 65535.
+func listenAddrFromEnv(getenv func(string) string) (string, error) {
+	raw := getenv("OPENWARD_LISTEN_ADDR")
+	if raw == "" {
+		return defaultListenAddr, nil
+	}
+	if err := validateListenAddr(raw); err != nil {
+		return "", fmt.Errorf("OPENWARD_LISTEN_ADDR %q is invalid: %w", raw, err)
+	}
+	return raw, nil
+}
+
+func validateListenAddr(addr string) error {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		return errors.New("port must be numeric")
+	}
+	if n < 1 || n > 65535 {
+		return errors.New("port must be between 1 and 65535")
+	}
+	return nil
+}
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
-		Addr:              ":4444",
+		Addr:              addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       20 * time.Second,

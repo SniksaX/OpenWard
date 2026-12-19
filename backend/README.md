@@ -63,6 +63,7 @@ refuses to start unless WireGuard keys and endpoint parse.
 | `CORS_ORIGIN` | no | **dev-only**; comma-separated exact origins; unset in production |
 | `DB_PATH` | no | default `./database.db`; compose uses `/data/database.db` |
 | `SERVE_DIR` | no | default `./dist`; compose uses `/app/dist` |
+| `OPENWARD_LISTEN_ADDR` | no | API listen address as `host:port`, default `:4444`; an invalid value stops startup |
 | `WG_SERVER_PRIVATE_KEY` | yes | `wgtypes.ParseKey` |
 | `WG_SERVER_PUBLIC_KEY` | yes | `wgtypes.ParseKey` |
 | `WG_SERVER_ENDPOINT` | yes | `host:port` |
