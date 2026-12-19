@@ -2,10 +2,11 @@ package wardbell
 
 // FamilyBreakdown is one contributing family in a dry-run or replay report.
 type FamilyBreakdown struct {
-	ID      string            `json:"id"`
+	ID      string            `json:"id,omitempty"`
+	Name    string            `json:"name,omitempty"`
 	X       float64           `json:"x"`
 	Score   float64           `json:"score"`
-	Signals []SignalBreakdown `json:"signals"`
+	Signals []SignalBreakdown `json:"signals,omitempty"`
 }
 
 // SignalBreakdown is one contributing observation. It carries only IDs and
@@ -18,6 +19,9 @@ type SignalBreakdown struct {
 	Intensity      float64 `json:"intensity"`
 	IDFNorm        float64 `json:"idf_norm"`
 	Group          string  `json:"group"`
+	// X is the contribution of this observation. It is internal to the
+	// decision log and is not part of the nested dry-run JSON.
+	X float64 `json:"-"`
 }
 
 // ContributingBreakdown lists the families and observations that actually
@@ -32,7 +36,7 @@ func ContributingBreakdown(window Window, output Output) []FamilyBreakdown {
 		if family.X <= 0 {
 			continue
 		}
-		entry := FamilyBreakdown{ID: family.ID, X: family.X, Score: family.Score}
+		entry := FamilyBreakdown{ID: family.ID, Name: family.ID, X: family.X, Score: family.Score}
 		index := make(map[string]int, len(family.Signals))
 		for _, scored := range family.Signals {
 			raws := observations[scored.ID]
@@ -53,6 +57,7 @@ func ContributingBreakdown(window Window, output Output) []FamilyBreakdown {
 				Intensity:      scored.Intensity,
 				IDFNorm:        scored.IDFNorm,
 				Group:          scored.Group,
+				X:              scored.X,
 			})
 		}
 		if len(entry.Signals) == 0 {
