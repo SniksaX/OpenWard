@@ -659,11 +659,102 @@ func TestServePrintsJSONLines(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[0]), &decision); err != nil {
 		t.Fatalf("decision line is not JSON: %v", err)
 	}
-	if decision.Band != wardbell.BandSendDirect {
-		t.Fatalf("first decision = %+v", decision)
+	if decision.Mode != string(ModeShadow) || decision.Band != wardbell.BandSendDirect || decision.Score <= 0 || decision.Confidence <= 0 {
+		t.Fatalf("first decision old fields changed = %+v", decision)
+	}
+	if !decision.FloorApplied || decision.Uncalibrated || decision.TopFamily != "isolation_breach" || decision.Action != "notify" || !decision.Posted {
+		t.Fatalf("first decision old fields changed = %+v", decision)
 	}
 	if am.count() == 0 {
 		t.Fatal("serve did not post to Alertmanager")
+	}
+
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(lines[0]), &raw); err != nil {
+		t.Fatalf("decode raw decision: %v", err)
+	}
+	oldKeys := []string{"mode", "band", "score", "confidence", "duration_seconds", "samples", "uncalibrated", "floor_applied", "top_family", "action", "posted"}
+	for _, key := range oldKeys {
+		if _, ok := raw[key]; !ok {
+			t.Fatalf("old decision field %q is missing: %s", key, lines[0])
+		}
+	}
+	if _, ok := raw["time"]; !ok {
+		t.Fatalf("time is missing: %s", lines[0])
+	}
+	parsedTime, err := time.Parse(time.RFC3339, decision.Time)
+	if err != nil {
+		t.Fatalf("time is not RFC3339: %q: %v", decision.Time, err)
+	}
+	if !parsedTime.Equal(time.Unix(1700000000, 0)) || !strings.HasSuffix(decision.Time, "Z") {
+		t.Fatalf("time = %q, want UTC tick time", decision.Time)
+	}
+
+	if _, ok := raw["families"]; !ok {
+		t.Fatalf("families is missing: %s", lines[0])
+	}
+	var families []map[string]any
+	if err := json.Unmarshal(raw["families"], &families); err != nil {
+		t.Fatalf("families is not a list: %v", err)
+	}
+	if len(families) != 1 || len(families[0]) != 3 {
+		t.Fatalf("families = %v, want one compact active family", families)
+	}
+	for _, key := range []string{"name", "x", "score"} {
+		if _, ok := families[0][key]; !ok {
+			t.Fatalf("family missing %q: %v", key, families[0])
+		}
+	}
+	if families[0]["name"] != "isolation_breach" {
+		t.Fatalf("family name = %v, want isolation_breach", families[0]["name"])
+	}
+	familyX, ok := families[0]["x"].(float64)
+	if !ok || familyX <= 0 {
+		t.Fatalf("family x = %v, want positive number", families[0]["x"])
+	}
+	if familyScore, ok := families[0]["score"].(float64); !ok || familyScore <= 0 {
+		t.Fatalf("family score = %v, want positive number", families[0]["score"])
+	}
+
+	if _, ok := raw["signals"]; !ok {
+		t.Fatalf("signals is missing: %s", lines[0])
+	}
+	var signals []map[string]any
+	if err := json.Unmarshal(raw["signals"], &signals); err != nil {
+		t.Fatalf("signals is not a list: %v", err)
+	}
+	if len(signals) != 1 || len(signals) != len(decision.Signals) {
+		t.Fatalf("signals = %v, want one active signal", signals)
+	}
+	if len(signals[0]) != 7 {
+		t.Fatalf("signal keys = %v, want exactly name, family, value, baseline_median, intensity, idf_norm, x", signals[0])
+	}
+	for _, key := range []string{"name", "family", "value", "baseline_median", "intensity", "idf_norm", "x"} {
+		if _, ok := signals[0][key]; !ok {
+			t.Fatalf("signal missing %q: %v", key, signals[0])
+		}
+	}
+	if signals[0]["name"] != "mirror_drop_server_to_admin" || signals[0]["family"] != "isolation_breach" {
+		t.Fatalf("signal identity = %v / %v", signals[0]["name"], signals[0]["family"])
+	}
+	signalX, ok := signals[0]["x"].(float64)
+	if !ok || signalX <= 0 {
+		t.Fatalf("signal x = %v, want positive number", signals[0]["x"])
+	}
+	if signals[0]["value"] != 5.0 || signals[0]["baseline_median"] != 0.0 || signals[0]["intensity"] != 1.0 || signals[0]["idf_norm"] != 1.0 {
+		t.Fatalf("signal values = %v", signals[0])
+	}
+	if len(signals) >= 23 {
+		t.Fatalf("signals contains all configured signals: %d", len(signals))
+	}
+	newFields, err := json.Marshal(map[string]any{"families": families, "signals": signals})
+	if err != nil {
+		t.Fatalf("marshal new fields: %v", err)
+	}
+	for _, banned := range []string{"10.200.", "203.0.", "peer_name", "p1"} {
+		if strings.Contains(string(newFields), banned) {
+			t.Fatalf("new log fields contain %q: %s", banned, newFields)
+		}
 	}
 }
 
@@ -1028,17 +1119,28 @@ func TestOnceIncludesContributingDetails(t *testing.T) {
 	if signal.ID != "mirror_drop_server_to_admin" || signal.Value != 5 || signal.BaselineMedian != 0 || signal.Intensity != 1 || signal.Idf <= 0 {
 		t.Fatalf("signal = %+v, want raw value plus idf and intensity", signal)
 	}
+	if _, err := time.Parse(time.RFC3339, decision.Time); err != nil {
+		t.Fatalf("once time is not RFC3339: %q: %v", decision.Time, err)
+	}
+	if len(decision.Signals) != 1 || decision.Signals[0].Name != "mirror_drop_server_to_admin" || decision.Signals[0].Family != "isolation_breach" || decision.Signals[0].X <= 0 {
+		t.Fatalf("once signals = %+v, want one active mirror signal", decision.Signals)
+	}
 	encoded, err := json.Marshal(decision)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	for _, key := range []string{`"mode"`, `"dry_run"`, `"band"`, `"score"`, `"confidence"`, `"uncalibrated"`, `"floor_applied"`, `"floor_family"`, `"top_family"`, `"action"`, `"families"`, `"value"`, `"baseline_median"`, `"idf"`, `"intensity"`} {
+	for _, key := range []string{`"mode"`, `"time"`, `"dry_run"`, `"band"`, `"score"`, `"confidence"`, `"uncalibrated"`, `"floor_applied"`, `"floor_family"`, `"top_family"`, `"action"`, `"families"`, `"signals"`, `"value"`, `"baseline_median"`, `"idf"`, `"intensity"`} {
 		if !strings.Contains(string(encoded), key) {
 			t.Fatalf("dry-run JSON missing %s: %s", key, encoded)
 		}
 	}
 	if strings.Contains(string(encoded), "10.200") || strings.Contains(string(encoded), "peer_name") {
 		t.Fatalf("dry-run JSON leaks peer identity: %s", encoded)
+	}
+	for _, oldFragment := range []string{`"id":"isolation_breach"`, `"id":"mirror_drop_server_to_admin"`} {
+		if !strings.Contains(string(encoded), oldFragment) {
+			t.Fatalf("dry-run JSON lost old field %s: %s", oldFragment, encoded)
+		}
 	}
 	if am.count() != 0 {
 		t.Fatalf("once posted %d alerts", am.count())
@@ -1232,6 +1334,14 @@ func TestOnceIncludesContributingSignals(t *testing.T) {
 		for _, signal := range identity.Signals {
 			if signal.Group != "endpoint_churn" || signal.IDFNorm != 1 || signal.Idf <= 0 {
 				t.Fatalf("signal = %+v, want endpoint_churn group and normalized idf", signal)
+			}
+		}
+		if len(decision.Signals) != 2 {
+			t.Fatalf("top-level signals = %+v, want the two active endpoint signals", decision.Signals)
+		}
+		for _, signal := range decision.Signals {
+			if signal.Family != "identity" || signal.Name == "" || signal.X <= 0 {
+				t.Fatalf("top-level signal = %+v, want positive identity signal", signal)
 			}
 		}
 	})
