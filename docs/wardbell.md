@@ -212,6 +212,22 @@ contributing signals (id, value, baseline_median, idf, idf_norm, intensity,
 group), plus duration_seconds, samples, confidence_partial, `floor_family` and
 `uncalibrated`; it contains IDs and numbers only, never peer names or IPs.
 
+### Decision log fields
+
+Each `wardbell once` or `wardbell serve` line remains one JSON object with the
+existing fields unchanged. The enriched fields are:
+
+| Field | Type | Meaning |
+| :--- | :--- | :--- |
+| `time` | string | RFC3339 UTC time of the tick, for example `2026-12-17T11:57:00Z`. |
+| `families` | array | Active families only. A serve line has `{name, x, score}`; the `once` dry-run keeps its existing `{id, x, score, signals}` family object and adds `name`. |
+| `signals` | array | Active signals only (`x > 0`), each `{name, family, value, baseline_median, intensity, idf_norm, x}`. `x` is the summed `x_s` contribution for that signal ID; repeated observations use the first observation's value fields. |
+
+The new fields contain only closed signal and family names plus numbers; they
+never contain peer names, IPs or free text. The list is bounded to active
+signals, not all configured signals. A serve line omits `families` and `signals`
+when nothing contributed.
+
 The baseline window count `N` is computed from the service window as
 `7d / WARDBELL_WINDOW` (2016 at 5m, 672 at 15m, 336 at 30m) and the baseline
 subquery step equals the window, so `count_over_time` cannot exceed `N`.
@@ -521,8 +537,8 @@ At the end of an applied scenario the script writes
 and equal to the scenario start and end), `start_unix`, `end_unix`,
 `scenario_start`, `scenario_end`, `settle_seconds`, `collect_until`,
 `collect_until_unix`, `git_sha`, `journal` (the `journalctl -u wardbell --since
---until` lines in the query window) and `prometheus` with query_range responses
-at a 15 second step for `up`, `openward_service_up`,
+--until` lines in the query window), `journal.entries`, and `prometheus` with
+query_range responses at a 15 second step for `up`, `openward_service_up`,
 `rate(openward_peer_receive_bytes_total[1m])`,
 `rate(openward_peer_transmit_bytes_total[1m])` and
 `increase(openward_peer_endpoint_changes_total[1m])`. Journal and Prometheus
@@ -531,6 +547,18 @@ The `[1m]` rate window and all thresholds remain placeholders.
 `PROMETHEUS_URL` defaults to `http://127.0.0.1:9090`. An interrupted run
 restores nginx and does not write a trace unless the interrupt happens during
 the settle wait; a settle interrupt still collects.
+
+| Journal field | Meaning |
+| :--- | :--- |
+| `journal.lines` | Unchanged compatibility list of `journalctl -o cat` lines. |
+| `journal.entries` | List of `{"ts": ..., "message": ...}` objects from `journalctl -u wardbell -o json`: `ts` is ISO 8601 UTC from `__REALTIME_TIMESTAMP`, `message` is `MESSAGE`. |
+
+If `journalctl` exits non-zero or reports an access denial such as `No journal
+files were opened due to insufficient permissions` or `not seeing messages from
+other users`, the script exits non-zero, writes no trace file, and prints:
+`journal illisible : lance via sg systemd-journal -c '...' ou reconnecte-toi apres usermod -aG systemd-journal`.
+A readable but empty window still writes the trace and prints a warning on
+stderr, because a short window can legitimately be empty.
 
 Manual scenarios warn when the scenario window is shorter than 20 seconds,
 because no action was probably recorded, and ask `keep this run? [y/N]`. Answer
