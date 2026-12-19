@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"openward/src/db"
+	"openward/src/types"
 	"openward/src/utils"
 )
 
@@ -47,11 +48,17 @@ func newSettingsTestEnv(t *testing.T, metricsToken, allowedEnv string) *settings
 			t.Fatalf("%s CreateTable: %v", name, err)
 		}
 	}
-	adminToken, err := utils.GenerateToken(1, "admin", "admin")
+	if err := app.Users.InsertUser(types.UserCred{Username: "admin", Email: "admin@ow.test", Password: "x", Role: "admin"}); err != nil {
+		t.Fatalf("insert admin: %v", err)
+	}
+	if err := app.Users.InsertUser(types.UserCred{Username: "bob", Email: "bob@ow.test", Password: "x", Role: "user"}); err != nil {
+		t.Fatalf("insert bob: %v", err)
+	}
+	adminToken, err := utils.GenerateToken(1, "admin", "admin", 0)
 	if err != nil {
 		t.Fatalf("GenerateToken admin: %v", err)
 	}
-	userToken, err := utils.GenerateToken(2, "bob", "user")
+	userToken, err := utils.GenerateToken(2, "bob", "user", 0)
 	if err != nil {
 		t.Fatalf("GenerateToken user: %v", err)
 	}

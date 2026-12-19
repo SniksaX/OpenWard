@@ -38,12 +38,12 @@ func TestRequireAuthRejectsQueryJWT(t *testing.T) {
 	if err := utils.InitSecret(); err != nil {
 		t.Fatal(err)
 	}
-	jwt, err := utils.GenerateToken(1, "root", "admin")
+	jwt, err := utils.GenerateToken(1, "root", "admin", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	h := RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+	h := RequireAuth(fakeUsers{1: {ID: 1, Username: "root", Role: "admin"}}, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
 	req := httptest.NewRequest(http.MethodGet, "/api/users?token="+jwt, nil)

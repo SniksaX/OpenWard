@@ -57,12 +57,14 @@ refuses to start unless WireGuard keys and endpoint parse.
 | Variable | Required in production | Notes |
 | --- | --- | --- |
 | `APP_SECRET` | yes, ≥32 bytes | JWT HMAC |
+| `OPENWARD_JWT_TTL` | no | JWT lifetime, Go duration from `5m` to `24h`, default `8h`; invalid values fall back to `8h` |
 | `APP_ENV` | no | `dev` skips WG key checks and writes wg conf to a temp file |
 | `ALLOW_INSECURE_LOCAL` | no | only with `APP_ENV=dev`: bypasses RequireAdminIP |
 | `TRUSTED_PROXY` | no | if unset, `X-Forwarded-For` is ignored |
 | `CORS_ORIGIN` | no | **dev-only**; comma-separated exact origins; unset in production |
 | `DB_PATH` | no | default `./database.db`; compose uses `/data/database.db` |
 | `SERVE_DIR` | no | default `./dist`; compose uses `/app/dist` |
+| `OPENWARD_LISTEN_ADDR` | no | API listen address as `host:port`, default `:4444`; an invalid value stops startup |
 | `WG_SERVER_PRIVATE_KEY` | yes | `wgtypes.ParseKey` |
 | `WG_SERVER_PUBLIC_KEY` | yes | `wgtypes.ParseKey` |
 | `WG_SERVER_ENDPOINT` | yes | `host:port` |

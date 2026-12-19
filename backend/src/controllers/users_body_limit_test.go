@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"openward/src/db"
+	"openward/src/services"
 	"openward/src/types"
 	"openward/src/utils"
 )
@@ -44,7 +45,7 @@ func newTestUsersController(t *testing.T) (*UsersController, *db.AppDB, int) {
 		t.Fatalf("GetPeerByIP: %v", err)
 	}
 
-	return &UsersController{Repo: app.Users, PeersRepo: app.Peers, DB: app.SQL}, app, claim.ID
+	return &UsersController{Repo: app.Users, PeersRepo: app.Peers, DB: app.SQL, LoginLimiter: services.NewLoginLimiter()}, app, claim.ID
 }
 
 func TestOversizedUnauthenticatedBodyReturns413(t *testing.T) {

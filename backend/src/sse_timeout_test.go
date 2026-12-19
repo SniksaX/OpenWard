@@ -27,7 +27,7 @@ func TestSSESurvivesShortReadTimeout(t *testing.T) {
 	mux.HandleFunc("GET /api/streamStats", middlewares.RequireStreamToken(store, ctrl.StreamLiveStats))
 
 	const readTimeout = 100 * time.Millisecond
-	srv := newHTTPServer(mux)
+	srv := newHTTPServer(defaultListenAddr, mux)
 	srv.ReadTimeout = readTimeout
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

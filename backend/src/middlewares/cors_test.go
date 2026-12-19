@@ -50,7 +50,7 @@ func TestCORSStarIsNoOp(t *testing.T) {
 func TestCORSPreflightBeforeAuth(t *testing.T) {
 	t.Setenv("CORS_ORIGIN", "http://localhost:3000")
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/streamToken", RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/streamToken", RequireAuth(fakeUsers{}, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 	}))
 	mux.HandleFunc("GET /api/streamStats", func(w http.ResponseWriter, r *http.Request) {

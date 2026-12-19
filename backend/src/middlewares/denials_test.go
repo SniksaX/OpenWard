@@ -44,7 +44,7 @@ func TestRequireAuthDenialCounter(t *testing.T) {
 	okHandler := func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}
-	handler := RequireAuth(okHandler)
+	handler := RequireAuth(fakeUsers{}, okHandler)
 	before := metrics.DeniedTotal(metrics.DeniedUnauthorized)
 
 	for _, tc := range []struct {
