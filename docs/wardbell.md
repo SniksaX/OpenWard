@@ -190,7 +190,7 @@ unavailable it uses the window fallback values, computes what it can and sets
 real `duration_seconds` and `samples`, list only peer refs from contributing
 families, and add `confidence_partial=true` when the history was partial. The
 confidence constants (300 s, 4, 12, 3 and weights 0.3/0.2/0.2/0.3) are
-placeholders; calibrate them from recorded traces in v0.8.0.
+placeholders; calibrate them from recorded traces in v0.9.0.
 
 Repeated observations of the same signal ID are allowed and are summed for that
 signal ID. Each observation is scored with its own `Value`, `BaselineMedian`,
@@ -399,7 +399,8 @@ The CI gate is deterministic: recorded scenario traces are replayed through dete
 | v0.7.2 | VPN opt-in for the three dashboards, admin-only dashboard links, `scripts/observability.sh`, and the corresponding docs and checks. |
 | Now (wardbell/service-phase3) | Implemented: restricted availability floor, per-family sleeping-laptop counts, per-observation scoring with deterministic order, baseline windows computed from the service window and capped by job-scoped Prometheus history, uncalibrated idf floor for floor signals, maintenance end time, peer age metric, `wardbell:always_on_silent` and `wardbell:young_peer` recording rules; Wardbell service (`serve`, `once`), embedded PromQL query config, Alertmanager posting, dedup and resolve, fail-open self-failure alert, duplicate-key rejection, `active` mode gated on a real verifier, package docs and deployment docs. |
 | Still missing | The verifier model call, provider budget, prompt and shadow logging; suppression (no verifier exists); real fault-injection scripts and recorded real traces; SSH auth log metrics; per-peer firewall drops; any evaluation or fine-tuning; a per-family sleeping-laptop data source for the service. |
-| v0.8.0 | Fault-injection scripts, recorded real traces, model evaluation (prompted and fine-tuned) against the deterministic scorer, and threshold calibration from the recorded traces. |
+| v0.8.0 | API hardening (configurable listen address, token version and DB-backed role check, login throttling, Bearer parsing, security headers), host metrics and alert rules, the deterministic scorer and Wardbell service in shadow mode with a noop verifier, and fault-injection scripts. No AI verifier. |
+| v0.9.0 | Recorded real traces, model evaluation (prompted and fine-tuned) against the deterministic scorer, and threshold calibration from the recorded traces. |
 | Later | AI verifier in shadow mode on the gateway, evaluation of the three systems, fine-tuning if needed. |
 
 ## 10. Open questions

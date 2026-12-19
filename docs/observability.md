@@ -469,7 +469,7 @@ thresholds and promtool unit tests.
 ## Known limits
 
 - Alert thresholds are placeholders. Calibrate them from recorded traces in
-  v0.8.0; every placeholder threshold is commented in the rules file.
+  v0.9.0; every placeholder threshold is commented in the rules file.
 - Endpoint changes compare IP only. New mobile IPs are recorded in metrics but
   do not page on their own; rapid A-B-A flapping pages for every device type.
   See Alert routing for the trade-off.
