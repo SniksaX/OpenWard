@@ -54,3 +54,6 @@ observability/alertmanager/alertmanager.yml
 observability/prometheus/prometheus.yml
 observability/.env.observability
 !observability/.env.observability.example
+
+# Generated Wardbell datasets (synthetic, never committed)
+wardbell-datasets/
