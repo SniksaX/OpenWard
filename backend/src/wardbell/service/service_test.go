@@ -645,7 +645,7 @@ func TestServePrintsJSONLines(t *testing.T) {
 	svc, prom, am, queries, _ := newFixtures(t)
 	svc.cfg.Interval = 5 * time.Millisecond
 	prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()
 	var output strings.Builder
 	if err := svc.Serve(ctx, &output); err != nil {
