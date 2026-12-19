@@ -93,6 +93,12 @@ func (api *TypeRouter) RegisterRouter() {
 	api.RouterMux.HandleFunc("/", api.serveFrontend)
 }
 
+// Handler returns the complete HTTP handler: security headers on every
+// response, then CORS, then the route mux.
+func (api *TypeRouter) Handler() http.Handler {
+	return middlewares.SecurityHeaders(middlewares.CORS(api.RouterMux))
+}
+
 func ServeDir() string {
 	if d := os.Getenv("SERVE_DIR"); d != "" {
 		return d

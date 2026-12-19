@@ -77,7 +77,7 @@ func main() {
 	registerHostMetrics(router, myDB)
 	startMCP(myDB)
 
-	srv := newHTTPServer(addr, middlewares.CORS(router.RouterMux))
+	srv := newHTTPServer(addr, router.Handler())
 	fmt.Println("server starting on port", srv.Addr)
 	if err := srv.ListenAndServe(); err != nil {
 		log.Fatal(err)
