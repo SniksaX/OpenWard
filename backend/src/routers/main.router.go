@@ -32,9 +32,10 @@ func CreateRouter(database *db.AppDB) *TypeRouter {
 func (api *TypeRouter) RegisterRouter() {
 	peerService := services.NewPeerService(api.DB.Peers)
 	usersController := &controllers.UsersController{
-		Repo:      api.DB.Users,
-		PeersRepo: api.DB.Peers,
-		DB:        api.DB.SQL,
+		Repo:         api.DB.Users,
+		PeersRepo:    api.DB.Peers,
+		DB:           api.DB.SQL,
+		LoginLimiter: services.NewLoginLimiter(),
 	}
 	peersController := &controllers.PeersController{Service: peerService, LiveStats: peerService.LivePeerStats}
 	settingsController := &controllers.SettingsController{Repo: api.DB.Settings}

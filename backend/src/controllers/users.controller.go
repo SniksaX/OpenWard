@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
+
 	"openward/src/db"
 	"openward/src/metrics"
 	"openward/src/middlewares"
@@ -28,10 +30,18 @@ func bodyTooLarge(err error) bool {
 	return errors.As(err, &maxErr)
 }
 
+const (
+	// loginFailedMessage is returned for every 401 on POST /api/login.
+	loginFailedMessage = "invalid email or password"
+	// loginThrottledMessage is returned with 429 once the limiter blocks.
+	loginThrottledMessage = "too many login attempts, try again later"
+)
+
 type UsersController struct {
-	Repo      *db.UsersRepo
-	PeersRepo *db.PeersRepo
-	DB        *sql.DB
+	Repo         *db.UsersRepo
+	PeersRepo    *db.PeersRepo
+	DB           *sql.DB
+	LoginLimiter *services.LoginLimiter
 }
 
 func (c *UsersController) CreateUser(w http.ResponseWriter, r *http.Request) {
@@ -67,13 +77,26 @@ func (c *UsersController) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, err := services.AuthenticateUser(req, c.Repo)
-	if err != nil {
-		metrics.RecordLoginFailure()
-		utils.WriteError(w, http.StatusUnauthorized, err.Error())
+	ip := utils.ClientIP(r)
+	if retry, blocked := c.LoginLimiter.Check(ip, req.Email); blocked {
+		w.Header().Set("Retry-After", strconv.Itoa(services.RetryAfterSeconds(retry)))
+		utils.WriteError(w, http.StatusTooManyRequests, loginThrottledMessage)
 		return
 	}
 
+	token, err := services.AuthenticateUser(req, c.Repo)
+	if errors.Is(err, services.ErrInvalidCredentials) {
+		metrics.RecordLoginFailure()
+		c.LoginLimiter.RecordFailure(ip, req.Email)
+		utils.WriteError(w, http.StatusUnauthorized, loginFailedMessage)
+		return
+	}
+	if err != nil {
+		utils.WriteError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+
+	c.LoginLimiter.RecordSuccess(req.Email)
 	utils.WriteJson(w, http.StatusOK, map[string]string{
 		"message": "Login successful",
 		"token":   token,
