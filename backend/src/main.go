@@ -37,6 +37,9 @@ func main() {
 	if err := utils.InitSecret(); err != nil {
 		log.Fatal(err)
 	}
+	if _, err := utils.InitTokenTTL(); err != nil {
+		log.Printf("WARNING: %v", err)
+	}
 	addr, err := listenAddrFromEnv(os.Getenv)
 	if err != nil {
 		log.Fatal(err)

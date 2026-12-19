@@ -2,6 +2,7 @@
 
 import { Clock, Database, LogOut } from 'lucide-react'
 import { ObservabilityLinks } from './observability-links'
+import { api } from '@/lib/api'
 import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
@@ -19,9 +20,15 @@ export function DashboardHeader() {
     return () => clearInterval(interval)
   }, [])
 
-  const handleLogout = () => {
-    localStorage.removeItem('token')
-    router.replace('/')
+  const handleLogout = async () => {
+    try {
+      await api.logout()
+    } catch {
+      // The local session is cleared below even when the request fails.
+    } finally {
+      localStorage.removeItem('token')
+      router.replace('/')
+    }
   }
 
   return (

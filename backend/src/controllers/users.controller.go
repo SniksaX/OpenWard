@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"openward/src/db"
 	"openward/src/metrics"
+	"openward/src/middlewares"
 	"openward/src/services"
 	"openward/src/types"
 	"openward/src/utils"
@@ -77,6 +78,21 @@ func (c *UsersController) Login(w http.ResponseWriter, r *http.Request) {
 		"message": "Login successful",
 		"token":   token,
 	})
+}
+
+// Logout revokes every token issued to the caller, including the one used for
+// this request, and returns 204.
+func (c *UsersController) Logout(w http.ResponseWriter, r *http.Request) {
+	userID, ok := r.Context().Value(middlewares.CtxUserID).(int)
+	if !ok {
+		utils.WriteError(w, http.StatusUnauthorized, "Authentication required")
+		return
+	}
+	if err := services.RevokeUserTokens(userID, c.Repo); err != nil {
+		utils.WriteError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (c *UsersController) GetAllUsers(w http.ResponseWriter, r *http.Request) {

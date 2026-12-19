@@ -62,7 +62,7 @@ func AuthenticateUser(req types.GetUserCred, userRepo *db.UsersRepo) (string, er
 		return "", errors.New("invalid email or password")
 	}
 
-	token, err := utils.GenerateToken(user.ID, user.Username, user.Role)
+	token, err := utils.GenerateToken(user.ID, user.Username, user.Role, user.TokenVersion)
 	if err != nil {
 		return "", errors.New("failed to generate authentication token")
 	}
@@ -119,10 +119,20 @@ func ClaimAccount(req types.ClaimRequest, callerIP string, userRepo *db.UsersRep
 		return "", errors.New("failed to commit claim transaction")
 	}
 
-	token, err := utils.GenerateToken(newUserID, req.Username, "standard")
+	token, err := utils.GenerateToken(newUserID, req.Username, "standard", 0)
 	if err != nil {
 		return "", errors.New("failed to generate token")
 	}
 
 	return token, nil
+}
+
+// RevokeUserTokens invalidates every JWT already issued to the user by bumping
+// users.token_version. A user that no longer exists has no valid token left,
+// so that case is not an error.
+func RevokeUserTokens(userID int, userRepo *db.UsersRepo) error {
+	if _, err := userRepo.BumpTokenVersion(userID); err != nil {
+		return errors.New("failed to revoke tokens")
+	}
+	return nil
 }

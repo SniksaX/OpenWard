@@ -57,6 +57,7 @@ refuses to start unless WireGuard keys and endpoint parse.
 | Variable | Required in production | Notes |
 | --- | --- | --- |
 | `APP_SECRET` | yes, ≥32 bytes | JWT HMAC |
+| `OPENWARD_JWT_TTL` | no | JWT lifetime, Go duration from `5m` to `24h`, default `8h`; invalid values fall back to `8h` |
 | `APP_ENV` | no | `dev` skips WG key checks and writes wg conf to a temp file |
 | `ALLOW_INSECURE_LOCAL` | no | only with `APP_ENV=dev`: bypasses RequireAdminIP |
 | `TRUSTED_PROXY` | no | if unset, `X-Forwarded-For` is ignored |

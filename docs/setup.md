@@ -88,6 +88,7 @@ regenerated from it, and an empty database means zero peers.
 | Variable | Required in production | Notes |
 | :--- | :--- | :--- |
 | `APP_SECRET` | yes, ≥32 bytes | JWT HMAC |
+| `OPENWARD_JWT_TTL` | no | JWT lifetime as a Go duration, default `8h`; accepted range `5m` to `24h`, any other value logs a warning and uses `8h` |
 | `APP_ENV` | no | `dev` skips WG key checks and writes wg conf to a temp file |
 | `ALLOW_INSECURE_LOCAL` | no | only with `APP_ENV=dev`: bypasses `RequireAdminIP` |
 | `TRUSTED_PROXY` | no | if unset, `X-Forwarded-For` is ignored |

@@ -119,6 +119,17 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ value }),
     }),
+
+  // Revokes every token issued to the caller. Not routed through fetchWrapper:
+  // the 204 response has no JSON body and a 401 must not trigger a redirect.
+  logout: async (): Promise<void> => {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null
+    if (!token) return
+    await fetch(`${API_URL}/api/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  },
 }
 
 export const mapPeer = (p: Peer | null | undefined): MappedPeer | null => {
