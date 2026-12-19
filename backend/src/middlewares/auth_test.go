@@ -278,3 +278,62 @@ func TestRequireAuthLookupErrorIs500(t *testing.T) {
 		t.Fatalf("lookup error status = %d, want 500", res.code)
 	}
 }
+
+func TestBearerToken(t *testing.T) {
+	for _, tc := range []struct {
+		header string
+		want   string
+	}{
+		{header: "Bearer abc", want: "abc"},
+		{header: "bearer abc", want: "abc"},
+		{header: "BEARER abc", want: "abc"},
+		{header: "Bearer  abc", want: "abc"},
+		{header: "Bearer\tabc", want: "abc"},
+		{header: "  Bearer abc  ", want: "abc"},
+		{header: "Bearer", want: ""},
+		{header: "Bearer ", want: ""},
+		{header: "Basic abc", want: ""},
+		{header: "Bearer abc def", want: ""},
+		{header: "abc", want: ""},
+		{header: "", want: ""},
+	} {
+		if got := bearerToken(tc.header); got != tc.want {
+			t.Fatalf("bearerToken(%q) = %q, want %q", tc.header, got, tc.want)
+		}
+	}
+}
+
+func TestRequireAuthAcceptsLowercaseBearerScheme(t *testing.T) {
+	initAuthSecret(t)
+	token, err := utils.GenerateToken(1, "alice", "admin", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := fakeUsers{1: {ID: 1, Username: "alice", Role: "admin"}}
+	for _, header := range []string{"bearer " + token, "Bearer  " + token} {
+		h := RequireAuth(users, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})
+		req := httptest.NewRequest(http.MethodGet, "/api/peers", nil)
+		req.Header.Set("Authorization", header)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("header %q status = %d, want 200", header[:8], rec.Code)
+		}
+	}
+	for _, header := range []string{"Bearer", "Basic " + token, ""} {
+		h := RequireAuth(users, func(w http.ResponseWriter, r *http.Request) {
+			t.Fatal("handler must not run")
+		})
+		req := httptest.NewRequest(http.MethodGet, "/api/peers", nil)
+		if header != "" {
+			req.Header.Set("Authorization", header)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("header %q status = %d, want 401", header, rec.Code)
+		}
+	}
+}

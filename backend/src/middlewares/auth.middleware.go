@@ -24,18 +24,20 @@ type AuthUserStore interface {
 	GetAuthUserByID(id int) (types.AuthUser, bool, error)
 }
 
+// bearerToken returns the token from an "Authorization: Bearer <token>"
+// header. The scheme is case-insensitive and any run of whitespace separates
+// it from the token. Anything other than exactly two fields returns "".
+func bearerToken(header string) string {
+	parts := strings.Fields(header)
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		return ""
+	}
+	return parts[1]
+}
+
 func RequireAuth(users AuthUserStore, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		tokenString := ""
-
-		authHeader := r.Header.Get("Authorization")
-		if authHeader != "" {
-			parts := strings.Split(authHeader, " ")
-			if len(parts) == 2 && parts[0] == "Bearer" {
-				tokenString = parts[1]
-			}
-		}
-
+		tokenString := bearerToken(r.Header.Get("Authorization"))
 		if tokenString == "" {
 			metrics.RecordDenied(metrics.DeniedUnauthorized)
 			utils.WriteError(w, http.StatusUnauthorized, "Authentication required")
