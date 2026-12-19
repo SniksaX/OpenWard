@@ -15,17 +15,13 @@
 
 **[Latest release](https://github.com/SniksaX/OpenWard/releases/latest)** · [Changelog](CHANGELOG.md)
 
-## What's new in v0.7.2
+## What's new in v0.8.0
 
-- Optional `OBS_VPN_BIND=10.200.200.1` exposes Grafana, Prometheus and Alertmanager over the VPN; the default stays loopback-only.
-- Admin-only buttons in the dashboard header open the three observability UIs.
-- The OpenWard binary and embedded dashboard change in this release, so deploying 0.7.2 includes the new binary.
-
-## What's new in v0.7.0
-
-- Firewall drop counters, endpoint change tracking, and a `METRICS_TOKEN` for container scrapes.
-- Docker Compose observability stack with Prometheus, Alertmanager, Grafana and alert rules for all five signals.
-- The MCP `firewall_rules` tool now errors past 32 KiB instead of truncating; the Wardbell design document is added.
+- Hardening: configurable API listen address, token version with a role read from the database on every request, `POST /api/logout`, login throttling, case-insensitive Bearer parsing and security headers on every response.
+- Host metrics (memory, load, CPU, disk, conntrack, NIC counters, service and WireGuard state) with alert rules and promtool tests.
+- Wardbell deterministic scoring and service in shadow mode; there is no AI verifier yet.
+- Fault-injection scripts for labeled `service_down`, `idle_control`, `manual_traffic` and `manual_endpoint_change` traces.
+- All existing JWTs are invalidated on upgrade; users must log in again.
 
 <p align="center">
   <img src="docs/assets/screenshots/dashboard.png" alt="Dashboard" width="100%">
