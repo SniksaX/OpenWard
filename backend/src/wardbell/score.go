@@ -132,8 +132,9 @@ func (c Config) Score(window Window) (Output, error) {
 					idfNorm = c.IDFFloorUncalibrated
 				}
 				intensity := clamp((signal.Value-signal.BaselineMedian)/c.Scales[id], 0, 1)
-				signalX += idfNorm * intensity
-				scores = append(scores, SignalScore{ID: id, Idf: idf, Intensity: intensity, IDFNorm: idfNorm, Group: group})
+				contribution := idfNorm * intensity
+				signalX += contribution
+				scores = append(scores, SignalScore{ID: id, Idf: idf, Intensity: intensity, IDFNorm: idfNorm, Group: group, X: contribution})
 			}
 			// The group maximum applies only across different signal IDs that
 			// share a group; an ungrouped signal is its own group.

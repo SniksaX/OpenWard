@@ -231,6 +231,7 @@ func (NoopVerifier) Verify(context.Context, wardbell.Window, wardbell.Output) ([
 // Decision is the JSON decision printed as one line per tick.
 type Decision struct {
 	Mode              string                   `json:"mode"`
+	Time              string                   `json:"time,omitempty"`
 	DryRun            bool                     `json:"dry_run,omitempty"`
 	Band              string                   `json:"band"`
 	Score             float64                  `json:"score"`
@@ -242,6 +243,7 @@ type Decision struct {
 	FloorApplied      bool                     `json:"floor_applied"`
 	FloorFamily       string                   `json:"floor_family,omitempty"`
 	Families          []DryRunFamily           `json:"families,omitempty"`
+	Signals           []DecisionSignal         `json:"signals,omitempty"`
 	HistoryFailure    bool                     `json:"history_failure,omitempty"`
 	TopFamily         string                   `json:"top_family"`
 	Action            string                   `json:"action"`
@@ -260,6 +262,18 @@ type DryRunFamily = wardbell.FamilyBreakdown
 // DryRunSignal is one contributing signal observation in the JSON printed by
 // "once". It carries only IDs and numbers, never a peer name or IP.
 type DryRunSignal = wardbell.SignalBreakdown
+
+// DecisionSignal is one active signal in the decision log. It carries only
+// closed signal/family names and numbers, never peer names, IPs or free text.
+type DecisionSignal struct {
+	Name           string  `json:"name"`
+	Family         string  `json:"family"`
+	Value          float64 `json:"value"`
+	BaselineMedian float64 `json:"baseline_median"`
+	Intensity      float64 `json:"intensity"`
+	IDFNorm        float64 `json:"idf_norm"`
+	X              float64 `json:"x"`
+}
 
 // Service is one Wardbell gate instance.
 type Service struct {
@@ -338,7 +352,7 @@ func New(cfg Config) (*Service, error) {
 // not touch the dedup or resolve state. This is the dry-run.
 func (s *Service) Once(ctx context.Context) (Decision, error) {
 	ev := s.evaluateOnce(ctx)
-	decision := Decision{Mode: string(s.cfg.Mode), DryRun: true}
+	decision := Decision{Mode: string(s.cfg.Mode), Time: s.now().UTC().Format(time.RFC3339), DryRun: true}
 	if ev.selfFailure {
 		decision.Band = "self_failure"
 		decision.TopFamily = "self"
@@ -358,6 +372,7 @@ func (s *Service) Once(ctx context.Context) (Decision, error) {
 		decision.Samples = ev.window.Samples
 	}
 	decision.Families = wardbell.ContributingBreakdown(ev.window, ev.output)
+	decision.Signals = traceSignals(ev.window, ev.output)
 	decision.HistoryFailure = ev.historyFailure
 	decision.TopFamily = topFamily(ev.output)
 	switch decision.Band {
@@ -380,7 +395,7 @@ func (s *Service) Once(ctx context.Context) (Decision, error) {
 func (s *Service) Tick(ctx context.Context) (Decision, error) {
 	ev := s.evaluateServe(ctx)
 	now := s.now()
-	decision := Decision{Mode: string(s.cfg.Mode)}
+	decision := Decision{Mode: string(s.cfg.Mode), Time: now.UTC().Format(time.RFC3339)}
 	if ev.selfFailure {
 		decision.Band = "self_failure"
 		decision.TopFamily = "self"
@@ -406,6 +421,8 @@ func (s *Service) Tick(ctx context.Context) (Decision, error) {
 	decision.Samples = ev.window.Samples
 	decision.Uncalibrated = ev.output.Uncalibrated
 	decision.FloorApplied = ev.output.FloorApplied
+	decision.Families = traceFamilies(ev.output)
+	decision.Signals = traceSignals(ev.window, ev.output)
 	decision.HistoryFailure = ev.historyFailure
 	decision.TopFamily = topFamily(ev.output)
 
@@ -1120,6 +1137,55 @@ func (s *Service) runVerifier(ctx context.Context, ev evaluation) (string, *ward
 	}
 	decision := decider.Decide(raw, err, timedOut)
 	return string(decision.Action), decision.Verdict, decision.Failure
+}
+
+// traceFamilies renders the compact active-family list for the decision log.
+// ID and nested signals are omitted by their json tags; the dry-run JSON keeps
+// the existing id/x/score/signals shape through ContributingBreakdown.
+func traceFamilies(output wardbell.Output) []wardbell.FamilyBreakdown {
+	families := make([]wardbell.FamilyBreakdown, 0, len(output.Families))
+	for _, family := range output.Families {
+		if family.X <= 0 {
+			continue
+		}
+		families = append(families, wardbell.FamilyBreakdown{Name: family.ID, X: family.X, Score: family.Score})
+	}
+	return families
+}
+
+// traceSignals flattens the contributing breakdown to active signal IDs with
+// x > 0. Repeated observations of one signal ID are summed into x_s, matching
+// the scorer's x_s, and the first observation supplies the displayed values.
+func traceSignals(window wardbell.Window, output wardbell.Output) []DecisionSignal {
+	signals := make([]DecisionSignal, 0)
+	index := make(map[string]int)
+	for _, family := range wardbell.ContributingBreakdown(window, output) {
+		for _, signal := range family.Signals {
+			x := signal.X
+			if x <= 0 {
+				x = signal.IDFNorm * signal.Intensity
+			}
+			if x <= 0 {
+				continue
+			}
+			key := family.ID + "\x00" + signal.ID
+			if position, ok := index[key]; ok {
+				signals[position].X += x
+				continue
+			}
+			index[key] = len(signals)
+			signals = append(signals, DecisionSignal{
+				Name:           signal.ID,
+				Family:         family.ID,
+				Value:          signal.Value,
+				BaselineMedian: signal.BaselineMedian,
+				Intensity:      signal.Intensity,
+				IDFNorm:        signal.IDFNorm,
+				X:              x,
+			})
+		}
+	}
+	return signals
 }
 
 func topFamily(output wardbell.Output) string {

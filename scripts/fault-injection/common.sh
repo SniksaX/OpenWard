@@ -50,6 +50,11 @@ fail() {
   exit 1
 }
 
+journal_unreadable() {
+  echo "journal illisible : lance via sg systemd-journal -c '...' ou reconnecte-toi apres usermod -aG systemd-journal" >&2
+  exit 1
+}
+
 info() {
   echo "$*"
 }
@@ -329,8 +334,24 @@ collect_trace() {
   query_start_iso="$(date -u -d "@$query_start_epoch" +%Y-%m-%dT%H:%M:%SZ)"
 
   local journal_file="$TMP_DIR/journal.txt"
-  if ! journalctl -u wardbell --since "$query_start_iso" --until "$COLLECT_UNTIL_ISO" --no-pager -o cat >"$journal_file"; then
-    fail "journalctl failed for unit wardbell"
+  local journal_json="$TMP_DIR/journal.json"
+  local journal_cat_err="$TMP_DIR/journal-cat.err"
+  local journal_json_err="$TMP_DIR/journal-json.err"
+  local journal_access_pattern='No journal files were opened due to insufficient permissions|not seeing messages from other users'
+  # Lines stay for compatibility. Entries add timestamps from journalctl -o
+  # json. Both queries must be readable; otherwise fail before any trace file
+  # is written.
+  if ! journalctl -u wardbell --since "$query_start_iso" --until "$COLLECT_UNTIL_ISO" --no-pager -o cat >"$journal_file" 2>"$journal_cat_err"; then
+    journal_unreadable
+  fi
+  if grep -qEi -- "$journal_access_pattern" "$journal_file" "$journal_cat_err"; then
+    journal_unreadable
+  fi
+  if ! journalctl -u wardbell --since "$query_start_iso" --until "$COLLECT_UNTIL_ISO" --no-pager -o json >"$journal_json" 2>"$journal_json_err"; then
+    journal_unreadable
+  fi
+  if grep -qEi -- "$journal_access_pattern" "$journal_json" "$journal_json_err"; then
+    journal_unreadable
   fi
 
   local i name out
@@ -357,11 +378,12 @@ collect_trace() {
 
   mkdir -p "$HOME/wardbell-runs"
   local run_file="$HOME/wardbell-runs/$RUN_ID.json"
-  if ! python3 - "$run_file" "$journal_file" "$TMP_DIR" "$SCENARIO" "$LABEL" \
+  if ! python3 - "$run_file" "$journal_file" "$journal_json" "$TMP_DIR" "$SCENARIO" "$LABEL" \
     "$START_ISO" "$END_ISO" "$START_EPOCH" "$END_EPOCH" \
     "$SETTLE_SECONDS" "$COLLECT_UNTIL_ISO" "$COLLECT_UNTIL_EPOCH" \
     "$query_start_iso" "$query_start_epoch" "$git_sha" \
     "$PROMETHEUS_URL" "$PROM_STEP" "$RUN_ID" <<'PY'
+import datetime
 import json
 import os
 import sys
@@ -369,6 +391,7 @@ import sys
 (
     run_file,
     journal_file,
+    journal_json,
     tmp_dir,
     scenario,
     label,
@@ -385,10 +408,33 @@ import sys
     prom_url,
     step,
     run_id,
-) = sys.argv[1:19]
+) = sys.argv[1:20]
 
 with open(journal_file, encoding="utf-8", errors="replace") as handle:
     journal_lines = handle.read().splitlines()
+
+journal_entries = []
+with open(journal_json, encoding="utf-8", errors="replace") as handle:
+    for raw_line in handle:
+        raw_line = raw_line.strip()
+        if not raw_line:
+            continue
+        record = json.loads(raw_line)
+        realtime = record.get("__REALTIME_TIMESTAMP")
+        if realtime is None:
+            raise ValueError("journal entry is missing __REALTIME_TIMESTAMP")
+        seconds, micros = divmod(int(realtime), 1_000_000)
+        timestamp = datetime.datetime.fromtimestamp(seconds, tz=datetime.timezone.utc).replace(microsecond=micros)
+        if timestamp.microsecond:
+            ts = timestamp.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        else:
+            ts = timestamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+        message = record.get("MESSAGE", "")
+        if isinstance(message, list):
+            message = bytes(message).decode("utf-8", errors="replace")
+        elif not isinstance(message, str):
+            message = str(message)
+        journal_entries.append({"ts": ts, "message": message})
 
 queries = {}
 with open(os.path.join(tmp_dir, "queries.tsv"), encoding="utf-8") as handle:
@@ -420,6 +466,7 @@ payload = {
         "since": query_start,
         "until": collect_until,
         "lines": journal_lines,
+        "entries": journal_entries,
     },
     "prometheus": {
         "url": prom_url,
@@ -436,6 +483,9 @@ with open(run_file, "w", encoding="utf-8") as output:
 PY
   then
     fail "failed to write run file"
+  fi
+  if [[ ! -s "$journal_file" && ! -s "$journal_json" ]]; then
+    echo "WARN: journal window is empty for unit wardbell; trace written with no journal entries" >&2
   fi
   info "run file: $run_file"
 }

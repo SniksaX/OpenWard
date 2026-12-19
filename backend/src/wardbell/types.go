@@ -46,6 +46,10 @@ type SignalScore struct {
 	Intensity float64 `json:"intensity"`
 	IDFNorm   float64 `json:"idf_norm"`
 	Group     string  `json:"group"`
+	// X is the contribution of this observation, idf_norm * intensity. It is
+	// internal to the log/breakdown paths and is not part of the scored output
+	// JSON, which stays unchanged.
+	X float64 `json:"-"`
 }
 
 // FamilyScore is the scored form of one family.

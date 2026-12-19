@@ -83,7 +83,24 @@ chmod +x "$temporary/bin/curl"
 cat >"$temporary/bin/journalctl" <<'FAKE'
 #!/usr/bin/env bash
 printf 'journalctl %s\n' "$*" >>"${FAKE_JOURNALCTL_LOG:?}"
-printf 'wardbell line one\nwardbell line two\n'
+if [[ "${FAKE_JOURNAL_ACCESS_DENIED:-0}" == "1" ]]; then
+  printf '%s\n' 'No journal files were opened due to insufficient permissions.' >&2
+  exit "${FAKE_JOURNAL_ACCESS_DENIED_EXIT:-1}"
+fi
+if [[ "${FAKE_JOURNAL_FAIL:-0}" == "1" ]]; then
+  printf '%s\n' 'journalctl: simulated failure' >&2
+  exit 1
+fi
+if [[ "${FAKE_JOURNAL_EMPTY:-0}" == "1" ]]; then
+  exit 0
+fi
+if [[ "$*" == *"-o json"* ]]; then
+  printf '%s\n' \
+    '{"__REALTIME_TIMESTAMP":"1700000000000000","MESSAGE":"wardbell line one"}' \
+    '{"__REALTIME_TIMESTAMP":"1700000001000000","MESSAGE":"wardbell line two"}'
+else
+  printf 'wardbell line one\nwardbell line two\n'
+fi
 FAKE
 chmod +x "$temporary/bin/journalctl"
 
@@ -123,6 +140,10 @@ assert data["collect_until_unix"] >= data["end_unix"]
 journal = data["journal"]
 assert journal["unit"] == "wardbell", journal
 assert journal["lines"] == ["wardbell line one", "wardbell line two"], journal["lines"]
+assert journal["entries"] == [
+    {"ts": "2023-11-14T22:13:20Z", "message": "wardbell line one"},
+    {"ts": "2023-11-14T22:13:21Z", "message": "wardbell line two"},
+], journal["entries"]
 assert journal["since"] < data["scenario_start"], (journal["since"], data["scenario_start"])
 assert journal["until"] == data["collect_until"]
 prom = data["prometheus"]
@@ -261,6 +282,7 @@ if [[ "$(validate_run "${service_files[0]}" service_down real 600)" != "valid" ]
 fi
 grep -q 'journalctl -u wardbell --since ' "$FAKE_JOURNALCTL_LOG" || fail "journalctl was not called with -u wardbell --since"
 grep -q -- '--until ' "$FAKE_JOURNALCTL_LOG" || fail "journalctl was not called with --until"
+grep -q -- '-o json' "$FAKE_JOURNALCTL_LOG" || fail "journalctl was not called with -o json"
 grep -q 'api/v1/query_range' "$FAKE_CURL_LOG" || fail "query_range was not called"
 grep -q 'step=15s' "$FAKE_CURL_LOG" || fail "query_range step is not 15s"
 grep -q 'query=up' "$FAKE_CURL_LOG" || fail "up query missing"
@@ -400,5 +422,64 @@ if grep -q 'systemctl\|sudo' "$FAKE_SYSTEMCTL_LOG" "$FAKE_SUDO_LOG"; then
 fi
 grep -q 'journalctl -u wardbell --since 2026-12-16T09:58:00Z --until 2026-12-16T10:03:00Z' "$FAKE_JOURNALCTL_LOG" || fail "collect_only journal window is wrong"
 pass "collect_only rebuilds JSON read-only"
+
+# An empty but readable journal window writes a trace and warns on stderr.
+reset_logs
+mkdir -p "$temporary/home-empty-journal"
+if ! HOME="$temporary/home-empty-journal" FAKE_JOURNAL_EMPTY=1 \
+  "$root/scripts/fault-injection/collect_only.sh" --scenario service_down --label real \
+  --start 2026-12-16T10:00:00Z --end 2026-12-16T10:01:00Z --settle 0 \
+  >"$temporary/empty-journal.out" 2>"$temporary/empty-journal.err"; then
+  cat "$temporary/empty-journal.out" "$temporary/empty-journal.err" >&2
+  fail "empty readable journal failed"
+fi
+grep -q 'journal window is empty' "$temporary/empty-journal.err" || fail "empty journal warning missing from stderr"
+if grep -q 'journal window is empty' "$temporary/empty-journal.out"; then
+  fail "empty journal warning was printed on stdout"
+fi
+empty_files=("$temporary/home-empty-journal"/wardbell-runs/*-service_down.json)
+if [[ ! -e "${empty_files[0]}" ]]; then
+  fail "empty readable journal wrote no trace"
+fi
+python3 - "${empty_files[0]}" <<'PY'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as handle:
+    data = json.load(handle)
+assert data["journal"]["lines"] == [], data["journal"]["lines"]
+assert data["journal"]["entries"] == [], data["journal"]["entries"]
+print("valid")
+PY
+pass "empty journal window warns and still writes the trace"
+
+# A denied journal (message with exit 0) must fail loudly and write nothing.
+mkdir -p "$temporary/home-journal-denied"
+if HOME="$temporary/home-journal-denied" FAKE_JOURNAL_ACCESS_DENIED=1 FAKE_JOURNAL_ACCESS_DENIED_EXIT=0 \
+  "$root/scripts/fault-injection/collect_only.sh" --scenario service_down --label real \
+  --start 2026-12-16T10:00:00Z --end 2026-12-16T10:01:00Z --settle 0 \
+  >"$temporary/journal-denied.out" 2>"$temporary/journal-denied.err"; then
+  fail "journal access denial with exit 0 was accepted"
+fi
+grep -qF "journal illisible : lance via sg systemd-journal -c '...' ou reconnecte-toi apres usermod -aG systemd-journal" \
+  "$temporary/journal-denied.err" || fail "journal access denial message missing"
+if [[ -e "$temporary/home-journal-denied/wardbell-runs" ]]; then
+  fail "denied journal wrote a run directory"
+fi
+pass "denied journal message fails without a trace"
+
+# A non-zero journalctl exit without an access message follows the same path.
+mkdir -p "$temporary/home-journal-fail"
+if HOME="$temporary/home-journal-fail" FAKE_JOURNAL_FAIL=1 \
+  "$root/scripts/fault-injection/collect_only.sh" --scenario service_down --label real \
+  --start 2026-12-16T10:00:00Z --end 2026-12-16T10:01:00Z --settle 0 \
+  >"$temporary/journal-fail.out" 2>"$temporary/journal-fail.err"; then
+  fail "non-zero journalctl exit was accepted"
+fi
+grep -qF "journal illisible : lance via sg systemd-journal -c '...' ou reconnecte-toi apres usermod -aG systemd-journal" \
+  "$temporary/journal-fail.err" || fail "journalctl failure message missing"
+if [[ -e "$temporary/home-journal-fail/wardbell-runs" ]]; then
+  fail "failed journal wrote a run directory"
+fi
+pass "failed journalctl exits without a trace"
 
 echo "fault injection tests passed"
