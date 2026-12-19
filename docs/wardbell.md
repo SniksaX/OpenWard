@@ -383,6 +383,73 @@ Three systems compared:
 
 The CI gate is deterministic: recorded scenario traces are replayed through detectors and scoring without any model. Model evaluation runs locally and is logged to MLflow.
 
+### Synthetic dataset generation
+
+`go run ./cmd/wardbell-dataset --out wardbell-datasets/run1` (from `backend/`)
+writes labeled synthetic verifier examples with the deterministic scorer. It
+takes `--seed` (default 1), `--per-family` (default 200) and optional
+`--train`, `--val` and `--test` family lists. It refuses to write into a
+directory that already holds a dataset, and the `wardbell-datasets/` directory
+is ignored by git; generated data is never committed.
+
+It writes `train.jsonl`, `val.jsonl`, `test.jsonl` and `manifest.json`. Each
+line has `id`, `synthetic` (always true), `family`, `variant`, `label`
+(`real` or `benign`), `split`, `band`, `reaches_verifier` (true only for the
+`grey` band), `input` (the numbers-only `VerifierInput` from section 6) and
+`target` (`decision` and `reason_code` from the closed sets; there is no
+confidence). The manifest records the seed, the split table, counts per family,
+variant and band, the number of examples reaching the verifier per split and the
+number of windows the scorer rejected. The command also prints a family by band
+table. The same seed and options give byte-identical files.
+
+Each example is a window built from its family's base signals, peers and
+context (the same families as the replay traces), then scored and converted
+with `BuildVerifierInput`. A seeded `math/rand` varies the signal value factor
+(log-uniform in 0.3 to 3.0), duration (120 to 400 s), samples (4 to 20), hour,
+weekday and the number of peers (1 to 3). Zones come from a fixed list per
+family. The targets are constructed from the family:
+
+| Family | decision | reason_code |
+|---|---|---|
+| `server_pings_user` | `notify` | `unknown` |
+| `port_scan_guest_or_employee` | `notify` | `scan_pattern` |
+| `stolen_key_new_endpoint` | `escalate` | `key_compromise_suspected` |
+| `tunnel_or_service_down` | `notify` | `service_failure` |
+| `large_legitimate_download` | `suppress` | `benign_transfer` |
+| `laptop_sleep` | `suppress` | `laptop_sleep` |
+| `self_healing_blip` | `suppress` | `transient_blip` |
+| `planned_maintenance` | `suppress` | `known_backup_window` |
+
+Variants stay inside their family so the split holds. `base` is the plain
+window. `real_during_maintenance` puts every real family inside a maintenance
+window while the label stays `real`; it is the case where suppression would
+silence an attack. `benign_high_intensity` draws the value factor from 2.0 to
+3.0 for the benign families.
+
+The split is by whole family, never by row. By default the test set is
+`stolen_key_new_endpoint` and `self_healing_blip`, the validation set is
+`port_scan_guest_or_employee` and `planned_maintenance`, and the training set is
+the other four. The command rejects a split in which a family appears twice,
+a family is unassigned or unknown, or a set has no real or no benign family.
+
+Limitations:
+
+- The distribution is constructed by this generator. Labels and targets come
+  from the scenario name, and signal values are scaled copies of the replay
+  traces, so the data says nothing about real traffic.
+- It cannot support a claim of 0 missed real incidents or any other accuracy
+  figure. The test set for such a claim is real injected traces (section 11).
+- The thresholds and weights are placeholders. With them, several real families
+  land in `ignore` (the known gaps above) and the benign families do not reach
+  `grey`, so the set that actually reaches the verifier is small and may hold
+  one label. After calibration the `grey` set will change, and the dataset must
+  be regenerated.
+- Intensity saturates at 1, so the `benign_high_intensity` variant changes few
+  scores. Zones are constant per family, so a model can learn the family from
+  the zones. Duration and samples use one range for every family, including the
+  blip, which is short in the replay traces.
+- Records are written in family order, not shuffled.
+
 ## 8. Threat model
 
 - Attacker text in peer names or logs: the model never sees it.
