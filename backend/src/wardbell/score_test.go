@@ -913,3 +913,141 @@ func TestFloorsStillSendDirectWithNormalizedIDF(t *testing.T) {
 		})
 	}
 }
+
+func TestDiskUsedHighUsesAbsoluteLevelFloor(t *testing.T) {
+	window := Window{
+		Minutes:         5,
+		Signals:         []Signal{{ID: "disk_used_high", Value: 0.49, BaselineMedian: 0.7, BaselineWindows: 99}},
+		PeersInvolved:   map[string]int{"host_stress": 1},
+		DurationSeconds: 300,
+		Samples:         12,
+	}
+	output, err := Score(window)
+	if err != nil {
+		t.Fatalf("Score: %v", err)
+	}
+	if output.Band != BandIgnore {
+		t.Fatalf("disk 0.49 band = %q, want ignore", output.Band)
+	}
+	found := false
+	for _, family := range output.Families {
+		if family.ID != "host_stress" {
+			continue
+		}
+		found = true
+		if family.X != 0 || family.Score != 0 {
+			t.Fatalf("host_stress at disk 0.49: x=%v score=%v, want 0", family.X, family.Score)
+		}
+		for _, signal := range family.Signals {
+			if signal.ID == "disk_used_high" {
+				if signal.Intensity != 0 {
+					t.Fatalf("disk_used_high intensity at 0.49 = %v, want 0", signal.Intensity)
+				}
+				if signal.IDFNorm != 1 {
+					t.Fatalf("disk_used_high idf_norm at 99 baseline windows = %v, want 1", signal.IDFNorm)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatal("host_stress family missing")
+	}
+
+	// The same absolute floor makes 85 % the full-scale value for the
+	// unchanged 0.15 scale.
+	window.Signals = []Signal{{ID: "disk_used_high", Value: 0.85, BaselineMedian: 0.7, BaselineWindows: 99}}
+	output, err = Score(window)
+	if err != nil {
+		t.Fatalf("Score at 0.85: %v", err)
+	}
+	for _, family := range output.Families {
+		if family.ID != "host_stress" {
+			continue
+		}
+		if family.X != 1 {
+			t.Fatalf("host_stress x at disk 0.85 = %v, want 1", family.X)
+		}
+		for _, signal := range family.Signals {
+			if signal.ID == "disk_used_high" && signal.Intensity != 1 {
+				t.Fatalf("disk_used_high intensity at 0.85 = %v, want 1", signal.Intensity)
+			}
+		}
+	}
+}
+
+func TestSinglePeerIdentityStaysBelowGrey(t *testing.T) {
+	cfg, err := DefaultConfig()
+	if err != nil {
+		t.Fatalf("DefaultConfig: %v", err)
+	}
+	identityIDs := cfg.Families["identity"]
+	signals := make([]Signal, 0, len(identityIDs))
+	for _, id := range identityIDs {
+		signals = append(signals, Signal{
+			ID:              id,
+			Value:           cfg.Scales[id], // baseline 0 and idf_norm 1 make intensity 1
+			BaselineMedian:  0,
+			BaselineWindows: 99,
+		})
+	}
+	window := Window{
+		Minutes:         5,
+		Signals:         signals,
+		PeersInvolved:   map[string]int{"identity": 1},
+		DurationSeconds: 300,
+		Samples:         12,
+	}
+	output, err := cfg.Score(window)
+	if err != nil {
+		t.Fatalf("Score: %v", err)
+	}
+
+	// Derive the expected identity score from the loaded config: each signal
+	// contributes 1, grouped signals use their group maximum, and the family
+	// score applies saturation and the family weight.
+	groupMax := make(map[string]float64)
+	for _, id := range identityIDs {
+		group := cfg.Groups[id]
+		if group == "" {
+			group = id
+		}
+		if groupMax[group] < 1 {
+			groupMax[group] = 1
+		}
+	}
+	x := 0.0
+	for _, value := range groupMax {
+		x += value
+	}
+	expected := cfg.Weights["identity"] * (x / (x + cfg.SaturationK))
+
+	var identity *FamilyScore
+	for i := range output.Families {
+		if output.Families[i].ID == "identity" {
+			identity = &output.Families[i]
+			break
+		}
+	}
+	if identity == nil {
+		t.Fatal("identity family missing")
+	}
+	for _, signal := range identity.Signals {
+		if signal.Intensity != 1 || signal.IDFNorm != 1 {
+			t.Fatalf("identity signal %q intensity=%v idf_norm=%v, want 1/1", signal.ID, signal.Intensity, signal.IDFNorm)
+		}
+	}
+	if math.Abs(identity.X-x) > 1e-9 {
+		t.Fatalf("identity x = %v, want %v from config groups", identity.X, x)
+	}
+	if math.Abs(identity.Score-expected) > 1e-9 {
+		t.Fatalf("identity score = %v, want config-derived %v", identity.Score, expected)
+	}
+	// IgnoreBelow is the first score in the grey band; the user-visible
+	// threshold is loaded from config, not hardcoded.
+	if identity.Score >= cfg.Bands.IgnoreBelow {
+		t.Fatalf("single-peer identity score %v reached grey threshold %v", identity.Score, cfg.Bands.IgnoreBelow)
+	}
+	if output.Band != BandIgnore {
+		t.Fatalf("single-peer identity band = %q, want ignore", output.Band)
+	}
+}

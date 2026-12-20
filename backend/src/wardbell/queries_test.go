@@ -142,3 +142,29 @@ func TestHistoryQueryJobSelector(t *testing.T) {
 		t.Fatalf("escaped history query = %q", injected)
 	}
 }
+
+func TestDiskUsedHighUsesConstantLevelFloor(t *testing.T) {
+	queries, err := DefaultQueries()
+	if err != nil {
+		t.Fatalf("DefaultQueries: %v", err)
+	}
+	disk := queries.Signals["disk_used_high"]
+	if disk.BaselineMedian != "vector(0.7)" {
+		t.Fatalf("disk_used_high baseline_median = %q, want vector(0.7)", disk.BaselineMedian)
+	}
+	if strings.Contains(disk.BaselineMedian, "quantile_over_time") {
+		t.Fatalf("disk_used_high still uses a rolling median: %q", disk.BaselineMedian)
+	}
+	for _, bad := range []string{"vector(0.69)", "quantile_over_time(0.5, (max(openward_host_disk_used_ratio))[7d:{{window}}])"} {
+		mutated, err := DefaultQueries()
+		if err != nil {
+			t.Fatalf("DefaultQueries: %v", err)
+		}
+		entry := mutated.Signals["disk_used_high"]
+		entry.BaselineMedian = bad
+		mutated.Signals["disk_used_high"] = entry
+		if err := mutated.Validate(); err == nil {
+			t.Fatalf("disk_used_high baseline_median %q accepted", bad)
+		}
+	}
+}
