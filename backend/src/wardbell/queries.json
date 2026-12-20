@@ -105,7 +105,7 @@
     },
     "disk_used_high": {
       "value": "max(openward_host_disk_used_ratio)",
-      "baseline_median": "quantile_over_time(0.5, (max(openward_host_disk_used_ratio))[7d:{{window}}])",
+      "baseline_median": "vector(0.7)",
       "fires_in_baseline": "count_over_time(((max(openward_host_disk_used_ratio)) > 0.85)[7d:{{window}}])"
     },
     "conntrack_high": {
