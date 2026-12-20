@@ -14,12 +14,15 @@ lab_peer_index() {
   case "$1" in
     lab-admin) echo 1 ;;
     lab-guest) echo 2 ;;
+    lab-gamer) echo 3 ;;
+    lab-employee) echo 4 ;;
+    lab-server) echo 5 ;;
     *) return 1 ;;
   esac
 }
 
 lab_validate_peer_name() {
-  lab_peer_index "$1" >/dev/null || fail "unknown lab peer '$1' (expected lab-admin or lab-guest)"
+  lab_peer_index "$1" >/dev/null || fail "unknown lab peer '$1' (expected lab-admin, lab-guest, lab-gamer, lab-employee or lab-server)"
 }
 
 lab_namespace_for() {
@@ -137,31 +140,80 @@ lab_iface_ipv4() {
   printf '%s\n' "$output" | awk '$3 == "inet" { sub(/\/.*/, "", $4); print $4; exit }'
 }
 
-# lab_guest_rule reads the guest_to_all rule from firewall.go and prints its
-# source range and destination on two lines. This keeps the lab target list
-# tied to the real DROP rule instead of a duplicated constant.
-lab_guest_rule() {
-  python3 - "$LAB_REPO_ROOT/backend/src/firewall/firewall.go" <<'PY'
+# lab_firewall_rule prints the source range and destination of one rule from
+# firewall.go on two lines. This keeps lab target lists tied to the real DROP
+# rules instead of duplicated constants.
+lab_firewall_rule() {
+  local rule_id="$1"
+  python3 - "$LAB_REPO_ROOT/backend/src/firewall/firewall.go" "$rule_id" <<'PY'
 import re
 import sys
 
-path = sys.argv[1]
+path, rule_id = sys.argv[1], sys.argv[2]
+marker = 'ID: "' + rule_id + '"'
 line = ""
 with open(path, encoding="utf-8") as handle:
     for line in handle:
-        if 'ID: "guest_to_all"' in line:
+        if marker in line:
             break
     else:
-        print("guest_to_all rule not found", file=sys.stderr)
+        print("rule " + rule_id + " not found", file=sys.stderr)
         sys.exit(1)
 source = re.search(r'Source:\s*"([^"]+)"', line)
 destination = re.search(r'Destination:\s*"([^"]+)"', line)
 if not source or not destination:
-    print("guest_to_all rule is missing Source or Destination", file=sys.stderr)
+    print("rule " + rule_id + " is missing Source or Destination", file=sys.stderr)
     sys.exit(1)
 print(source.group(1))
 print(destination.group(1))
 PY
+}
+
+# lab_guest_rule keeps the original guest_to_all helper for callers that use it.
+lab_guest_rule() {
+  lab_firewall_rule guest_to_all
+}
+
+# lab_rule_targets prints every unicast target in a rule's destination range,
+# excluding 10.200.200.1, .0, .255 and the source peer's own address. The
+# source range and destination are read from firewall.go and the source IP is
+# validated against the rule's source range.
+lab_rule_targets() {
+  local rule_id="$1" own_ip="$2" rule source_range destination
+  local source_first source_last own_octet dest_first dest_last octet
+  rule="$(lab_firewall_rule "$rule_id")" || fail "cannot read firewall rule $rule_id from firewall.go"
+  source_range="$(printf '%s\n' "$rule" | sed -n '1p')"
+  destination="$(printf '%s\n' "$rule" | sed -n '2p')"
+  if [[ ! "$source_range" =~ ^10\.200\.200\.([0-9]+)-10\.200\.200\.([0-9]+)$ ]]; then
+    fail "unexpected $rule_id source range '$source_range'"
+  fi
+  source_first="${BASH_REMATCH[1]}"
+  source_last="${BASH_REMATCH[2]}"
+  if [[ ! "$own_ip" =~ ^10\.200\.200\.([0-9]+)$ ]]; then
+    fail "unexpected source address '$own_ip' for $rule_id"
+  fi
+  own_octet="${BASH_REMATCH[1]}"
+  if (( own_octet < 10#${source_first} || own_octet > 10#${source_last} )); then
+    fail "source address $own_ip is outside the $rule_id source range $source_range"
+  fi
+  if [[ "$destination" =~ ^10\.200\.200\.([0-9]+)-10\.200\.200\.([0-9]+)$ ]]; then
+    dest_first=$((10#${BASH_REMATCH[1]}))
+    dest_last=$((10#${BASH_REMATCH[2]}))
+  elif [[ "$destination" == "10.200.200.0/24" ]]; then
+    dest_first=0
+    dest_last=255
+  else
+    fail "unsupported $rule_id destination '$destination'"
+  fi
+  if (( dest_first < 0 || dest_last > 255 || dest_first > dest_last )); then
+    fail "invalid $rule_id destination '$destination'"
+  fi
+  for ((octet = dest_first; octet <= dest_last; octet++)); do
+    if (( octet == 0 || octet == 1 || octet == 255 || octet == own_octet )); then
+      continue
+    fi
+    printf '10.200.200.%s\n' "$octet"
+  done
 }
 
 lab_log_window() {
@@ -235,6 +287,28 @@ PY
   fi
   rm -f "$output"
   info "verified $description: increase=$value"
+}
+
+# lab_probe_targets runs the entire ping + TCP/80 probe loop in one bash
+# process inside the namespace (one ip netns exec invocation in total). Each
+# target gets one ping and one bash /dev/tcp attempt with a 1 second timeout;
+# pairs are spaced by 0.04 seconds, so the maximum is 50 packets per second.
+# The loop stops when the duration expires.
+lab_probe_targets() {
+  local namespace="$1" duration="$2"
+  shift 2
+  local targets=("$@")
+  if [[ -z "$namespace" ]]; then
+    fail "lab_probe_targets needs a namespace"
+  fi
+  if [[ ! "$duration" =~ ^[0-9]+$ ]] || (( duration <= 0 )); then
+    fail "lab_probe_targets duration must be a positive integer"
+  fi
+  if (( ${#targets[@]} == 0 )); then
+    fail "lab_probe_targets needs at least one target"
+  fi
+  local probe_script='duration="$1"; shift; deadline=$(( $(date -u +%s) + duration )); while (( $(date -u +%s) < deadline )); do for target in "$@"; do if (( $(date -u +%s) >= deadline )); then break 2; fi; ping -c 1 -W 1 "$target" >/dev/null 2>&1 & timeout 1 bash -c "exec 3<>/dev/tcp/$target/80" >/dev/null 2>&1 & sleep 0.04; done; done; wait || true'
+  lab_as_root ip netns exec "$namespace" bash -c "$probe_script" lab-probe "$duration" "${targets[@]}"
 }
 
 lab_confirm_yes() {
