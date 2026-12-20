@@ -140,6 +140,7 @@ func (c Config) Score(window Window) (Output, error) {
 			// share a group; an ungrouped signal is its own group.
 			if _, ok := groupMax[group]; !ok {
 				groupOrder = append(groupOrder, group)
+				groupMax[group] = 0
 			}
 			if signalX > groupMax[group] {
 				groupMax[group] = signalX

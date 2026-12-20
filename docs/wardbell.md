@@ -69,7 +69,7 @@ future trace input, as noted.
 |---|---|---|---|
 | `isolation_breach` | `mirror_drop_server_to_admin`, `mirror_drop_server_to_humans` | `openward_firewall_drops_total{signal="mirror",rule=...}` | A legitimate server never starts a connection toward a user device. |
 | `lateral` | `lateral_drop_guest_to_all`, `lateral_drop_gamer_to_internal`, `lateral_drop_gamer_to_guest`, `lateral_drop_employee_to_servers`, `lateral_drop_employee_to_humans` | `openward_firewall_drops_total{signal="lateral",rule=...}` | A scan or probe from a user device. |
-| `identity` | `endpoint_changes`, `new_endpoint`, `young_peer` | `openward_peer_endpoint_changes_total` (IP changes only); `openward_peer_endpoint_new_ip_total` (new IPs for `new_endpoint`); `openward_peer_endpoint_info`; `young_peer` has no metric yet | Possible stolen key. |
+| `identity` | `endpoint_changes`, `new_endpoint`, `admin_new_endpoint`, `young_peer` | `openward_peer_endpoint_changes_total` (IP changes only); `openward_peer_endpoint_new_ip_total` (new IPs for `new_endpoint`; new IPs with `zone="admin"` for `admin_new_endpoint`); `openward_peer_endpoint_info`; `young_peer` has no metric yet | Possible stolen key. |
 | `data_movement` | `rx_spike`, `tx_spike` | `openward_peer_receive_bytes_total`, `openward_peer_transmit_bytes_total` | Exfiltration or a large legitimate transfer. |
 | `availability` | `wireguard_scrape_failure`, `firewall_scrape_failure`, `always_on_silent`, `service_down`, `config_sync_failure`, `peer_db_kernel_mismatch` | `openward_wireguard_scrape_success`, `openward_firewall_scrape_success`, `openward_peer_always_on` with handshake age, `openward_service_up`, `openward_wg_config_sync_success`, `openward_wg_peers_db_active` and `openward_wg_peers_kernel` | Tunnel, service or configuration failure. |
 | `host_stress` | `memory_available_low`, `load_high`, `disk_used_high`, `conntrack_high`, `fds_high` | the `openward_host_*` metrics | Host resource pressure as context. |
@@ -148,8 +148,9 @@ For each signal `s` in family `f`:
   `max(x_s)` once across the different signal IDs in that group; signals
   without a group are their own group. The group maximum applies only across
   different signal IDs, never across observations of the same ID. The default
-  config sets `endpoint_churn` on `endpoint_changes` and `new_endpoint`, because
-  both come from the same counter. No other signal has a group.
+  config sets `endpoint_churn` on `endpoint_changes`, `new_endpoint` and
+  `admin_new_endpoint`, because they come from the same counter. No other
+  signal has a group.
 - `x_f = sum over effective groups in f of max(x_s)`, so `x_f` is the sum of one
   maximum per group. A single observation of an ungrouped signal contributes at
   most 1 before saturation, while repeated observations of that signal add.
@@ -159,15 +160,23 @@ For each signal `s` in family `f`:
 Bands (placeholders): `score < 15` is `ignore`; `15 <= score < 40` is `grey`
 (goes to the verifier); `score >= 40` is `send_direct`. Floors live in the config
 and force a band when a family's `x_f` is above the floor threshold. The default
-config has two floors: `isolation_breach` above 0 forces `send_direct` for any
-signal (the required signal-1 floor), and `availability` above 0 forces
-`send_direct` only for the signal IDs `service_down`, `always_on_silent` and
-`config_sync_failure`. A lone `wireguard_scrape_failure` or
-`firewall_scrape_failure` does not force `send_direct` and is scored normally.
-The restricted availability floor is a design decision, not a gate workaround:
-the availability weight is 10, so availability signals that represent a real
-outage use the floor, while scrape blips stay in the normal bands. The synthetic
-gate was not changed.
+config has three floors, evaluated in order: `isolation_breach` above 0 forces
+`send_direct` for any signal (the required signal-1 floor); `availability` above
+0 forces `send_direct` only for the signal IDs `service_down`,
+`always_on_silent` and `config_sync_failure`; and `identity` above 0 forces
+`grey` only for `admin_new_endpoint`. The first matching floor wins, so the
+isolation and availability floors stay prioritary over the identity floor. A
+lone `wireguard_scrape_failure` or `firewall_scrape_failure` does not force
+`send_direct` and is scored normally. The restricted availability floor is a
+design decision, not a gate workaround: the availability weight is 10, so
+availability signals that represent a real outage use the floor, while scrape
+blips stay in the normal bands. The synthetic gate was not changed.
+
+**Expected behavior:** in shadow mode, every new IP for an admin peer produces a
+`grey` band and a warning email, because the verifier is a noop. This is
+deliberate, to collect real cases that the future verifier must decide. Weights,
+thresholds and scales remain placeholders; no accuracy, precision or AI
+contribution is claimed.
 
 Confidence is separate from severity and lives in `[0, 1]`. It is computed per
 contributing family from four placeholder terms: the current nonzero run /
@@ -265,8 +274,9 @@ state above so floor signals are not silenced.
 
 Placeholder constants, all in `backend/src/wardbell/config.json` unless noted:
 family weights (35/20/20/10/10/5), per-signal scales, optional correlation
-`groups` (`endpoint_churn` on `endpoint_changes` and `new_endpoint`),
-`saturation_k` 1.2, bands 15 and 40, both floors, `idf_floor_uncalibrated` 1.0
+`groups` (`endpoint_churn` on `endpoint_changes`, `new_endpoint` and
+`admin_new_endpoint`), `saturation_k` 1.2, bands 15 and 40, all three floors,
+`idf_floor_uncalibrated` 1.0
 (an `idf_norm` value), and confidence constants (300 s, 4, 12, 3 and weights
 0.3/0.2/0.2/0.3; these confidence constants are placeholders). `queries.json` holds placeholder
 PromQL, firing thresholds, the 7d baseline span, the `history_job` placeholder
@@ -370,8 +380,9 @@ the unchanged 0.15 scale: it contributes zero below 70 % and reaches intensity
 1 at 85 %.
 
 Known limit: with one peer, the identity family cannot reach the grey band on
-its own (its maximum is about 12.5), so a stolen key alone does not alert. This
-needs a follow-up version.
+score alone (its maximum is about 12.5), so a stolen key alone does not alert;
+the `admin_new_endpoint` floor is the deliberate exception for a new IP on an
+admin peer. This needs a follow-up version.
 
 Weights, thresholds and scales remain placeholders; no accuracy, precision or
 AI contribution is claimed.

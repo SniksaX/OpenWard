@@ -31,6 +31,7 @@
     "identity": [
       "endpoint_changes",
       "new_endpoint",
+      "admin_new_endpoint",
       "young_peer"
     ],
     "data_movement": [
@@ -63,6 +64,7 @@
     "lateral_drop_employee_to_humans": 10,
     "endpoint_changes": 2,
     "new_endpoint": 1,
+    "admin_new_endpoint": 1,
     "young_peer": 1,
     "rx_spike": 1048576,
     "tx_spike": 1048576,
@@ -80,7 +82,8 @@
   },
   "groups": {
     "endpoint_changes": "endpoint_churn",
-    "new_endpoint": "endpoint_churn"
+    "new_endpoint": "endpoint_churn",
+    "admin_new_endpoint": "endpoint_churn"
   },
   "saturation_k": 1.2,
   "idf_floor_uncalibrated": 1.0,
@@ -103,6 +106,14 @@
         "service_down",
         "always_on_silent",
         "config_sync_failure"
+      ]
+    },
+    {
+      "family": "identity",
+      "x_above": 0,
+      "band": "grey",
+      "floor_signals": [
+        "admin_new_endpoint"
       ]
     }
   ],
