@@ -165,18 +165,23 @@ For each signal `s` in family `f`:
 Bands (placeholders): `score < 15` is `ignore`; `15 <= score < 40` is `grey`
 (goes to the verifier); `score >= 40` is `send_direct`. Floors live in the config
 and force a band when a family's `x_f` is above the floor threshold. The default
-config has three floors, evaluated in order: `isolation_breach` above 0 forces
+config has four floors, evaluated in order: `isolation_breach` above 0 forces
 `send_direct` for any signal (the required signal-1 floor); `availability` above
 0 forces `send_direct` only for the signal IDs `service_down`,
-`always_on_silent` and `config_sync_failure`; and `identity` above 0 forces
-`grey` only for `admin_desktop_new_endpoint` (the query excludes mobile peers
-with `device_type=~"desktop|unknown"`). The first matching floor wins, so the
-isolation and availability floors stay prioritary over the identity floor. A
-lone `wireguard_scrape_failure` or `firewall_scrape_failure` does not force
+`always_on_silent` and `config_sync_failure`; `identity` above 0 forces `grey`
+only for `admin_desktop_new_endpoint` (the query excludes mobile peers with
+`device_type=~"desktop|unknown"`); and `lateral` above 0.5 forces `grey` over
+the whole lateral family `x_f`. An empty `floor_signals` means the floor uses
+the family `x_f`, not a per-signal sum, and `x_above` is a strict comparison.
+The first matching floor wins, so the isolation and availability floors stay
+prioritary over the grey floors; identity is evaluated before lateral. A lone
+`wireguard_scrape_failure` or `firewall_scrape_failure` does not force
 `send_direct` and is scored normally. The restricted availability floor is a
 design decision, not a gate workaround: the availability weight is 10, so
 availability signals that represent a real outage use the floor, while scrape
-blips stay in the normal bands. The synthetic gate was not changed.
+blips stay in the normal bands. The lateral threshold 0.5 is a placeholder; the
+synthetic port-scan band changes with it, so the golden must be refreshed
+deliberately (see the lab results and known gaps below).
 
 **Expected behavior:** in shadow mode, every new IP for an admin desktop peer
 (`device_type` desktop or unknown) produces a `grey` band and a warning email,
@@ -244,7 +249,9 @@ as the signal queries.
 | `data_movement` | Top peers by receive plus transmit rate, sorted by descending value. | peer, zone, device type |
 
 `isolation_breach`, `lateral`, `availability` and `host_stress` have no per-peer
-attribution and emit no offenders. The annotation is capped at three peers per
+attribution and emit no offenders. Only peers with a value above 0 are eligible;
+a zero-value peer never fills a top-three slot, and a family with no positive
+peer is omitted from the annotation. The annotation is capped at three peers per
 family and 300 characters total; line breaks and control characters are
 removed. A query error or timeout is ignored: the alert is still posted without
 `offenders`. Self-failure and history-failure alerts never carry it. This is a
@@ -319,7 +326,8 @@ state above so floor signals are not silenced.
 Placeholder constants, all in `backend/src/wardbell/config.json` unless noted:
 family weights (35/20/20/10/10/5), per-signal scales, optional correlation
 `groups` (`endpoint_churn` on `endpoint_changes`, `new_endpoint` and
-`admin_desktop_new_endpoint`), `saturation_k` 1.2, bands 15 and 40, all three floors,
+`admin_desktop_new_endpoint`), `saturation_k` 1.2, bands 15 and 40, all four
+floors (including the lateral grey floor at `x_above` 0.5),
 `idf_floor_uncalibrated` 1.0
 (an `idf_norm` value), and confidence constants (300 s, 4, 12, 3 and weights
 0.3/0.2/0.2/0.3; these confidence constants are placeholders). `queries.json` holds placeholder
@@ -403,11 +411,15 @@ change (weights, scales and thresholds were not retuned):
 | Brief blip that heals itself | `ignore` (4.42) | `ignore` (3.12) |
 | Planned maintenance window | `ignore` (0.00) | `ignore` (0.00) |
 
-The floor scenarios still send. The two real scenarios that land in `ignore`
-(port scan and stolen key) are declared in the golden file's `known_gaps`
-section with their intended expected band `grey` and a one-line reason. The
-gate reports them as `KNOWN GAP` instead of failing; if either later reaches
-`grey` or above the gate fails and asks for it to be removed from `known_gaps`.
+The floor scenarios still send. Before the lateral grey floor, the port-scan
+and stolen-key scenarios scored 9.09 and 14.59 and landed in `ignore`; they are
+declared in the golden file's `known_gaps` section with intended expected band
+`grey`. The lateral floor now places a lone lateral drop in `grey` because its
+family `x_f` is above 0.5 even though the score remains 9.09. The committed
+synthetic replay golden still has the old port-scan known-gap entry and must be
+refreshed deliberately; with the current floor the replay gate reports that
+scenario as meeting its expected band and asks for the gap to be removed. The
+stolen-key scenario remains below `grey` on score alone and stays a known gap.
 No weight, scale or threshold was retuned.
 
 ### First real traces
@@ -437,23 +449,52 @@ mobile new IPs stay in the aggregate `new_endpoint` without a floor.
 Weights, thresholds and scales remain placeholders; no accuracy, precision or
 AI contribution is claimed.
 
+### Lab d'attaques: premiers resultats
+
+The disposable lab peers produced these real traces (no peer names or IPs):
+
+- Idle control with the lab peers: 19 `ignore` ticks, maximum score 1.72, no
+  mail.
+- Guest scan: 9571 real `guest_to_all` drops in 240 seconds; the lateral signal
+  saturates at `x = 1`, but the maximum score was 10.92, still `ignore` before
+  this change. The lateral family alone is capped at `20 * 1 / 2.2 = 9.09`,
+  below `ignore_below` (15), which is why the lateral family now has a `grey`
+  floor at `x_f > 0.5`.
+- Stolen key: `grey` for 15 ticks through the existing identity floor; the
+  maximum score was 8.78, which would be `ignore` without that floor.
+
+Limits: these are scripted attacks on our own disposable lab peers, not real
+attackers. `host_stress` during the scan is an artifact because the attacking
+tool runs on the host. Drop counters are not attributed per peer, so `offenders`
+cannot name the source of a lateral drop. No benign lateral drop has been
+observed yet and the false-positive rate is unknown, which is why this is a
+`grey` floor and not `send_direct`. The first IP of a new peer is never counted
+as a new endpoint IP by the endpoint tracker; this is intentional.
+
+Weights, thresholds and scales remain placeholders; no accuracy or AI
+contribution is claimed.
+
 ### Known gaps
 
-A lone endpoint change or a lone lateral rule drop does not reach `grey` with
-normalized `idf`: a lone observation of one ungrouped signal (or one observation
-of each endpoint signal in the `endpoint_churn` group, whose signal totals are
-both 1) at `idf_norm` 1 and intensity 1 gives `x_s = 1`, group maximum `x = 1`,
-saturation `1/(1+1.2)`, and `20 * 0.4545 = 9.09`.
-This is unvalidated with real traffic. Calibration needs real labeled traces,
-not retuned placeholders. The two synthetic scenarios are currently known gaps:
+A lone endpoint change does not reach `grey` on score with normalized `idf`: a
+lone observation of one ungrouped signal (or one observation of each endpoint
+signal in the `endpoint_churn` group, whose signal totals are both 1) at
+`idf_norm` 1 and intensity 1 gives `x_s = 1`, group maximum `x = 1`, saturation
+`1/(1+1.2)`, and `20 * 0.4545 = 9.09`. A lone lateral rule drop has the same
+9.09 score, but the lateral grey floor (`x_f > 0.5`) now moves it to `grey`; the
+real lab scan is recorded above. Calibration still needs real labeled traces,
+not retuned placeholders. The remaining synthetic scenario known gap is:
 
-- `port_scan_guest_or_employee` exercises one lateral drop
-  (`lateral_drop_guest_to_all`, the guest branch of the generator; the employee
-  branch exercises the two employee lateral rules) and scores 9.09.
 - `stolen_key_new_endpoint` exercises the endpoint group plus transfer volume;
   the generator originally omitted the volume signals, so that trace was fixed
   to include `rx_spike` and `tx_spike`. It now scores 14.59 (identity 9.09 plus
   data_movement 5.50), still below `grey` and therefore still a known gap.
+
+The committed synthetic replay golden still lists `port_scan_guest_or_employee`
+as the second known gap and still expects `ignore`; refreshing it is outside
+this change and must be done deliberately. Until then, the replay gate reports
+the new lateral `grey` band as meeting that expected band and asks for the gap
+to be removed.
 
 Lateral and isolation scenarios cannot be recorded with the current fault
 injection scripts until a server peer exists: the mirror-drop and lateral-drop
