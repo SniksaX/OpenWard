@@ -35,7 +35,7 @@ func goldenWindow(signals ...Signal) Window {
 		switch signal.ID {
 		case "lateral_drop_guest_to_all", "lateral_drop_gamer_to_internal", "lateral_drop_gamer_to_guest", "lateral_drop_employee_to_servers", "lateral_drop_employee_to_humans":
 			families["lateral"] = 1
-		case "endpoint_changes", "new_endpoint", "young_peer":
+		case "endpoint_changes", "new_endpoint", "admin_new_endpoint", "young_peer":
 			families["identity"] = 1
 		case "mirror_drop_server_to_admin", "mirror_drop_server_to_humans":
 			families["isolation_breach"] = 1
@@ -980,7 +980,15 @@ func TestSinglePeerIdentityStaysBelowGrey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DefaultConfig: %v", err)
 	}
-	identityIDs := cfg.Families["identity"]
+	identityIDs := make([]string, 0, len(cfg.Families["identity"]))
+	for _, id := range cfg.Families["identity"] {
+		// admin_new_endpoint has its own grey floor and is covered by
+		// TestAdminNewEndpointGreyFloor.
+		if id == "admin_new_endpoint" {
+			continue
+		}
+		identityIDs = append(identityIDs, id)
+	}
 	signals := make([]Signal, 0, len(identityIDs))
 	for _, id := range identityIDs {
 		signals = append(signals, Signal{
@@ -1050,4 +1058,72 @@ func TestSinglePeerIdentityStaysBelowGrey(t *testing.T) {
 	if output.Band != BandIgnore {
 		t.Fatalf("single-peer identity band = %q, want ignore", output.Band)
 	}
+}
+
+func TestAdminNewEndpointGreyFloor(t *testing.T) {
+	cfg, err := DefaultConfig()
+	if err != nil {
+		t.Fatalf("DefaultConfig: %v", err)
+	}
+	baseWindow := func(signals ...Signal) Window {
+		return Window{
+			Minutes:         5,
+			Signals:         signals,
+			PeersInvolved:   map[string]int{"identity": 1, "isolation_breach": 1},
+			DurationSeconds: 300,
+			Samples:         12,
+		}
+	}
+	adminOn := Signal{ID: "admin_new_endpoint", Value: cfg.Scales["admin_new_endpoint"], BaselineMedian: 0, BaselineWindows: 99}
+	adminOff := adminOn
+	adminOff.Value = 0
+	newEndpoint := Signal{ID: "new_endpoint", Value: cfg.Scales["new_endpoint"], BaselineMedian: 0, BaselineWindows: 99}
+	isolation := Signal{ID: "mirror_drop_server_to_admin", Value: cfg.Scales["mirror_drop_server_to_admin"], BaselineMedian: 0, BaselineWindows: 99}
+
+	t.Run("admin new endpoint alone floors to grey below ignore threshold", func(t *testing.T) {
+		output, err := cfg.Score(baseWindow(adminOn))
+		if err != nil {
+			t.Fatalf("Score: %v", err)
+		}
+		if output.Band != BandGrey || !output.FloorApplied || output.FloorFamily != "identity" {
+			t.Fatalf("output = band %q floor %v family %q, want grey identity floor", output.Band, output.FloorApplied, output.FloorFamily)
+		}
+		if output.Score >= cfg.Bands.IgnoreBelow {
+			t.Fatalf("admin new endpoint score %v reached ignore_below %v; the floor is not proving necessary", output.Score, cfg.Bands.IgnoreBelow)
+		}
+		expected := cfg.Weights["identity"] * (1 / (1 + cfg.SaturationK))
+		if math.Abs(output.Score-expected) > 1e-9 {
+			t.Fatalf("admin new endpoint score = %v, want config-derived %v", output.Score, expected)
+		}
+	})
+
+	t.Run("zero admin new endpoint does not floor", func(t *testing.T) {
+		output, err := cfg.Score(baseWindow(adminOff))
+		if err != nil {
+			t.Fatalf("Score: %v", err)
+		}
+		if output.FloorApplied || output.Band != BandIgnore {
+			t.Fatalf("output = band %q floor %v, want ignore without floor", output.Band, output.FloorApplied)
+		}
+	})
+
+	t.Run("isolation floor still wins", func(t *testing.T) {
+		output, err := cfg.Score(baseWindow(adminOn, isolation))
+		if err != nil {
+			t.Fatalf("Score: %v", err)
+		}
+		if output.Band != BandSendDirect || !output.FloorApplied || output.FloorFamily != "isolation_breach" {
+			t.Fatalf("output = band %q floor %v family %q, want send_direct isolation floor", output.Band, output.FloorApplied, output.FloorFamily)
+		}
+	})
+
+	t.Run("new endpoint alone remains ignore", func(t *testing.T) {
+		output, err := cfg.Score(baseWindow(newEndpoint))
+		if err != nil {
+			t.Fatalf("Score: %v", err)
+		}
+		if output.FloorApplied || output.Band != BandIgnore {
+			t.Fatalf("output = band %q floor %v, want ignore without floor", output.Band, output.FloorApplied)
+		}
+	})
 }

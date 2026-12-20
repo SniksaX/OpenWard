@@ -744,7 +744,7 @@ func TestServePrintsJSONLines(t *testing.T) {
 	if signals[0]["value"] != 5.0 || signals[0]["baseline_median"] != 0.0 || signals[0]["intensity"] != 1.0 || signals[0]["idf_norm"] != 1.0 {
 		t.Fatalf("signal values = %v", signals[0])
 	}
-	if len(signals) >= 23 {
+	if len(signals) >= 24 {
 		t.Fatalf("signals contains all configured signals: %d", len(signals))
 	}
 	newFields, err := json.Marshal(map[string]any{"families": families, "signals": signals})
