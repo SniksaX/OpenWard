@@ -115,6 +115,12 @@
       "floor_signals": [
         "admin_desktop_new_endpoint"
       ]
+    },
+    {
+      "family": "lateral",
+      "x_above": 0.5,
+      "band": "grey",
+      "floor_signals": []
     }
   ],
   "confidence": {

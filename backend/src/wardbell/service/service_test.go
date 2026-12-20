@@ -918,7 +918,7 @@ func TestUncalibratedHistoryKeepsFloorSignals(t *testing.T) {
 		}
 	})
 
-	t.Run("zero history with lateral is ignore", func(t *testing.T) {
+	t.Run("zero history with lateral is grey", func(t *testing.T) {
 		svc, prom, am, queries, _ := newFixtures(t)
 		prom.setHistory(queries, "0")
 		prom.setSignal(queries, "lateral_drop_guest_to_all", "value", "10")
@@ -926,11 +926,11 @@ func TestUncalibratedHistoryKeepsFloorSignals(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Tick: %v", err)
 		}
-		if decision.Band != wardbell.BandIgnore || decision.FloorApplied || decision.Score != 0 || decision.Posted || !decision.Uncalibrated {
-			t.Fatalf("decision = %+v, want uncalibrated ignore with zero score", decision)
+		if decision.Band != wardbell.BandGrey || !decision.FloorApplied || decision.Score <= 0 || !decision.Posted || !decision.Uncalibrated {
+			t.Fatalf("decision = %+v, want uncalibrated grey lateral floor", decision)
 		}
-		if am.count() != 0 {
-			t.Fatalf("alerts = %d, want 0", am.count())
+		if am.count() != 1 {
+			t.Fatalf("alerts = %d, want 1", am.count())
 		}
 	})
 
