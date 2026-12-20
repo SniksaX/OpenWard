@@ -39,6 +39,10 @@ const (
 	MaxResponseBytes = 1 << 20
 	// PlaceholderDedupWindow is the placeholder re-post suppression window.
 	PlaceholderDedupWindow = 10 * time.Minute
+	// PlaceholderFiringTTL is the explicit endsAt lifetime of every firing
+	// alert: the placeholder dedup window plus the 5 minute Alertmanager
+	// resolve_timeout margin. Both values are placeholders.
+	PlaceholderFiringTTL = PlaceholderDedupWindow + 5*time.Minute
 	// PlaceholderResolveTicks is the number of consecutive ignore ticks before
 	// an active alert is resolved.
 	PlaceholderResolveTicks = 2
@@ -452,9 +456,8 @@ func (s *Service) Tick(ctx context.Context) (Decision, error) {
 		return decision, nil
 	}
 
-	labels, annotations := normalAlert(ev.window, ev.output)
 	key := decision.Band + "|" + decision.TopFamily
-	posted, deduplicated, postFailure := s.postOrDedup(ctx, now, key, labels, annotations)
+	posted, deduplicated, postFailure := s.postNormalAlert(ctx, now, key, ev.window, ev.output)
 	decision.Posted = posted
 	decision.Deduplicated = deduplicated
 	decision.PostFailure = postFailure
@@ -1069,11 +1072,31 @@ func (s *Service) postOrDedup(ctx context.Context, now time.Time, key string, la
 	return s.postOrDedupSlot(ctx, now, key, labels, annotations, &s.state.active)
 }
 
-func (s *Service) postOrDedupSlot(ctx context.Context, now time.Time, key string, labels, annotations map[string]string, slot **activeAlert) (posted, deduplicated, postFailure bool) {
-	if *slot != nil && (*slot).key == key && now.Sub((*slot).lastPost) < PlaceholderDedupWindow {
+// postNormalAlert posts a normal scoring alert. The best-effort offender
+// lookup runs only when the alert is actually going to be posted, never for
+// self-failure, history-failure or resolved alerts. An offender lookup error
+// leaves the annotations unchanged and the alert is still posted.
+func (s *Service) postNormalAlert(ctx context.Context, now time.Time, key string, window wardbell.Window, output wardbell.Output) (posted, deduplicated, postFailure bool) {
+	if dedupAlert(s.state.active, now, key) {
 		return false, true, false
 	}
-	if err := s.postAlert(ctx, labels, annotations, nil); err != nil {
+	labels, annotations := normalAlert(window, output)
+	if offenders := s.offenderAnnotation(ctx, output); offenders != "" {
+		annotations["offenders"] = offenders
+	}
+	return s.postOrDedupSlot(ctx, now, key, labels, annotations, &s.state.active)
+}
+
+func dedupAlert(slot *activeAlert, now time.Time, key string) bool {
+	return slot != nil && slot.key == key && now.Sub(slot.lastPost) < PlaceholderDedupWindow
+}
+
+func (s *Service) postOrDedupSlot(ctx context.Context, now time.Time, key string, labels, annotations map[string]string, slot **activeAlert) (posted, deduplicated, postFailure bool) {
+	if dedupAlert(*slot, now, key) {
+		return false, true, false
+	}
+	firingEndsAt := now.Add(PlaceholderFiringTTL)
+	if err := s.postAlert(ctx, labels, annotations, &firingEndsAt); err != nil {
 		return false, false, true
 	}
 	*slot = &activeAlert{key: key, labels: labels, annotations: annotations, lastPost: now}

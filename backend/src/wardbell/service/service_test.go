@@ -40,6 +40,9 @@ type fakePrometheus struct {
 	failQuery      string
 	emptyQuery     string
 	queryHook      func(query string) (string, bool)
+	rawResponses   map[string]string
+	delayQuery     string
+	delay          time.Duration
 }
 
 func (f *fakePrometheus) setQuery(template, window, value string) {
@@ -111,7 +114,7 @@ func newFakePrometheus(t *testing.T) (*httptest.Server, *fakePrometheus, *wardbe
 	if err != nil {
 		t.Fatalf("DefaultQueries: %v", err)
 	}
-	fake := &fakePrometheus{responses: make(map[string]string), rangeResponses: make(map[string][]string)}
+	fake := &fakePrometheus{responses: make(map[string]string), rangeResponses: make(map[string][]string), rawResponses: make(map[string]string)}
 	for _, signal := range queries.Signals {
 		for _, template := range []string{signal.Value, signal.BaselineMedian, signal.FiresInBaseline} {
 			fake.responses[wardbell.RenderQuery(template, "15m")] = "0"
@@ -141,6 +144,10 @@ func newFakePrometheus(t *testing.T) (*httptest.Server, *fakePrometheus, *wardbe
 		}
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
+		query := r.URL.Query().Get("query")
+		if fake.delayQuery != "" && query == fake.delayQuery {
+			time.Sleep(fake.delay)
+		}
 		if fake.status != 0 {
 			w.WriteHeader(fake.status)
 			_, _ = w.Write([]byte(`{"status":"error"}`))
@@ -150,7 +157,6 @@ func newFakePrometheus(t *testing.T) (*httptest.Server, *fakePrometheus, *wardbe
 			_, _ = w.Write(fake.raw)
 			return
 		}
-		query := r.URL.Query().Get("query")
 		if fake.failQuery != "" && query == fake.failQuery {
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte(`{"status":"error"}`))
@@ -158,6 +164,10 @@ func newFakePrometheus(t *testing.T) (*httptest.Server, *fakePrometheus, *wardbe
 		}
 		if fake.emptyQuery != "" && query == fake.emptyQuery {
 			_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"vector","result":[]}}`))
+			return
+		}
+		if raw, ok := fake.rawResponses[query]; ok {
+			_, _ = w.Write([]byte(raw))
 			return
 		}
 		if fake.queryHook != nil {

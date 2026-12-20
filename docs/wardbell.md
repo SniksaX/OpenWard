@@ -69,7 +69,7 @@ future trace input, as noted.
 |---|---|---|---|
 | `isolation_breach` | `mirror_drop_server_to_admin`, `mirror_drop_server_to_humans` | `openward_firewall_drops_total{signal="mirror",rule=...}` | A legitimate server never starts a connection toward a user device. |
 | `lateral` | `lateral_drop_guest_to_all`, `lateral_drop_gamer_to_internal`, `lateral_drop_gamer_to_guest`, `lateral_drop_employee_to_servers`, `lateral_drop_employee_to_humans` | `openward_firewall_drops_total{signal="lateral",rule=...}` | A scan or probe from a user device. |
-| `identity` | `endpoint_changes`, `new_endpoint`, `admin_new_endpoint`, `young_peer` | `openward_peer_endpoint_changes_total` (IP changes only); `openward_peer_endpoint_new_ip_total` (new IPs for `new_endpoint`; new IPs with `zone="admin"` for `admin_new_endpoint`); `openward_peer_endpoint_info`; `young_peer` has no metric yet | Possible stolen key. |
+| `identity` | `endpoint_changes`, `new_endpoint`, `admin_desktop_new_endpoint`, `young_peer` | `openward_peer_endpoint_changes_total` (IP changes only); `openward_peer_endpoint_new_ip_total` (new IPs for `new_endpoint`; new IPs with `zone="admin"` and `device_type=~"desktop|unknown"` for `admin_desktop_new_endpoint`); `openward_peer_endpoint_info`; `young_peer` has no metric yet | Possible stolen key. |
 | `data_movement` | `rx_spike`, `tx_spike` | `openward_peer_receive_bytes_total`, `openward_peer_transmit_bytes_total` | Exfiltration or a large legitimate transfer. |
 | `availability` | `wireguard_scrape_failure`, `firewall_scrape_failure`, `always_on_silent`, `service_down`, `config_sync_failure`, `peer_db_kernel_mismatch` | `openward_wireguard_scrape_success`, `openward_firewall_scrape_success`, `openward_peer_always_on` with handshake age, `openward_service_up`, `openward_wg_config_sync_success`, `openward_wg_peers_db_active` and `openward_wg_peers_kernel` | Tunnel, service or configuration failure. |
 | `host_stress` | `memory_available_low`, `load_high`, `disk_used_high`, `conntrack_high`, `fds_high` | the `openward_host_*` metrics | Host resource pressure as context. |
@@ -78,6 +78,11 @@ Endpoint metrics compare IPs only, so a port rebind is not a change. New IPs are
 counted against a placeholder 30 day seen-IP lookback in SQLite, and A-B-A
 flaps within a placeholder 10 minute window; the alert rules for those counters
 are in `docs/observability.md`.
+
+`admin_desktop_new_endpoint` adds `device_type=~"desktop|unknown"` to the admin
+zone filter because a mobile admin peer normally gets new IPs while roaming
+between Wi-Fi and 4G; mobile new IPs remain counted in the aggregate
+`new_endpoint` signal without a floor.
 
 Always-on mapping: a peer is always on only when its zone is `hidden_server` or
 `shared_server`, or its device type is `server`. Desktop, mobile, laptop, admin
@@ -149,7 +154,7 @@ For each signal `s` in family `f`:
   without a group are their own group. The group maximum applies only across
   different signal IDs, never across observations of the same ID. The default
   config sets `endpoint_churn` on `endpoint_changes`, `new_endpoint` and
-  `admin_new_endpoint`, because they come from the same counter. No other
+  `admin_desktop_new_endpoint`, because they come from the same counter. No other
   signal has a group.
 - `x_f = sum over effective groups in f of max(x_s)`, so `x_f` is the sum of one
   maximum per group. A single observation of an ungrouped signal contributes at
@@ -164,7 +169,8 @@ config has three floors, evaluated in order: `isolation_breach` above 0 forces
 `send_direct` for any signal (the required signal-1 floor); `availability` above
 0 forces `send_direct` only for the signal IDs `service_down`,
 `always_on_silent` and `config_sync_failure`; and `identity` above 0 forces
-`grey` only for `admin_new_endpoint`. The first matching floor wins, so the
+`grey` only for `admin_desktop_new_endpoint` (the query excludes mobile peers
+with `device_type=~"desktop|unknown"`). The first matching floor wins, so the
 isolation and availability floors stay prioritary over the identity floor. A
 lone `wireguard_scrape_failure` or `firewall_scrape_failure` does not force
 `send_direct` and is scored normally. The restricted availability floor is a
@@ -172,11 +178,13 @@ design decision, not a gate workaround: the availability weight is 10, so
 availability signals that represent a real outage use the floor, while scrape
 blips stay in the normal bands. The synthetic gate was not changed.
 
-**Expected behavior:** in shadow mode, every new IP for an admin peer produces a
-`grey` band and a warning email, because the verifier is a noop. This is
-deliberate, to collect real cases that the future verifier must decide. Weights,
-thresholds and scales remain placeholders; no accuracy, precision or AI
-contribution is claimed.
+**Expected behavior:** in shadow mode, every new IP for an admin desktop peer
+(`device_type` desktop or unknown) produces a `grey` band and a warning email,
+because the verifier is a noop. Mobile admin peers are excluded from this floor
+and remain only in the aggregate `new_endpoint` signal. This is deliberate, to
+collect real cases that the future verifier must decide. Weights, thresholds and
+scales remain placeholders; no accuracy, precision or AI contribution is
+claimed.
 
 Confidence is separate from severity and lives in `[0, 1]`. It is computed per
 contributing family from four placeholder terms: the current nonzero run /
@@ -220,6 +228,42 @@ JSON additionally lists the contributing families (id, x, score) and their
 contributing signals (id, value, baseline_median, idf, idf_norm, intensity,
 group), plus duration_seconds, samples, confidence_partial, `floor_family` and
 `uncalibrated`; it contains IDs and numbers only, never peer names or IPs.
+
+### Alert annotations
+
+Normal alert annotations carry the existing numbers and peer refs `p1..pN`; an
+optional one-line `offenders` annotation names at most three peers per family
+for `identity` and `data_movement`. It is generated only when posting a normal
+`grey` or `send_direct` alert to Alertmanager. The queries live under the
+`offenders` key in `queries.json` and use the same strict placeholder validation
+as the signal queries.
+
+| Family | Offender source | Fields shown |
+| :--- | :--- | :--- |
+| `identity` | Peers with `increase(openward_peer_endpoint_changes_total[window]) > 0`, `increase(openward_peer_endpoint_new_ip_total[window]) > 0`, or age below 1 hour, sorted by descending value; the current endpoint comes from `openward_peer_endpoint_info`. | peer, zone, device type, current endpoint |
+| `data_movement` | Top peers by receive plus transmit rate, sorted by descending value. | peer, zone, device type |
+
+`isolation_breach`, `lateral`, `availability` and `host_stress` have no per-peer
+attribution and emit no offenders. The annotation is capped at three peers per
+family and 300 characters total; line breaks and control characters are
+removed. A query error or timeout is ignored: the alert is still posted without
+`offenders`. Self-failure and history-failure alerts never carry it. This is a
+fictitious format example:
+
+```text
+identity: My_phone (admin, mobile, 198.51.100.10:51820); data_movement: laptop (admin, desktop)
+```
+
+Privacy rule: peer names and endpoint IPs may appear only in the Alertmanager
+mail annotation. They are never written to the decision log or journal, traces,
+`journal.entries`, the synthetic dataset, the verifier input, the `peers`
+annotation (which stays `p1..pN`), or the self-failure and history-failure
+alerts.
+
+Every firing alert, including self-failure and history-failure, is posted with
+`endsAt = now + PlaceholderFiringTTL` (placeholder: the 10 minute dedup window
+plus the 5 minute Alertmanager `resolve_timeout`), while explicit resolves still
+use `endsAt = now`.
 
 ### Decision log fields
 
@@ -275,12 +319,12 @@ state above so floor signals are not silenced.
 Placeholder constants, all in `backend/src/wardbell/config.json` unless noted:
 family weights (35/20/20/10/10/5), per-signal scales, optional correlation
 `groups` (`endpoint_churn` on `endpoint_changes`, `new_endpoint` and
-`admin_new_endpoint`), `saturation_k` 1.2, bands 15 and 40, all three floors,
+`admin_desktop_new_endpoint`), `saturation_k` 1.2, bands 15 and 40, all three floors,
 `idf_floor_uncalibrated` 1.0
 (an `idf_norm` value), and confidence constants (300 s, 4, 12, 3 and weights
 0.3/0.2/0.2/0.3; these confidence constants are placeholders). `queries.json` holds placeholder
 PromQL, firing thresholds, the 7d baseline span, the `history_job` placeholder
-(`openward`) and the history query. Alert thresholds in
+(`openward`), the history query and the `offenders` instant queries. Alert thresholds in
 `observability/prometheus/rules/openward.rules.yml` are placeholders too. The
 always-on mapping (only `hidden_server`/`shared_server` zones or `server`
 devices are on; desktop, mobile, laptop, admin workstations and unknown are not)
@@ -381,8 +425,14 @@ the unchanged 0.15 scale: it contributes zero below 70 % and reaches intensity
 
 Known limit: with one peer, the identity family cannot reach the grey band on
 score alone (its maximum is about 12.5), so a stolen key alone does not alert;
-the `admin_new_endpoint` floor is the deliberate exception for a new IP on an
-admin peer. This needs a follow-up version.
+the `admin_desktop_new_endpoint` floor is the deliberate exception for a new IP on an
+admin desktop peer. This needs a follow-up version.
+
+A follow-up measurement showed the first admin floor sent 4 mails in 80 minutes,
+all caused by an admin mobile peer with 2 new IPs in 3 hours while roaming
+between Wi-Fi and 4G. The Prometheus alert rule already excluded mobile peers;
+the Wardbell signal now does too with `device_type=~"desktop|unknown"`, and
+mobile new IPs stay in the aggregate `new_endpoint` without a floor.
 
 Weights, thresholds and scales remain placeholders; no accuracy, precision or
 AI contribution is claimed.

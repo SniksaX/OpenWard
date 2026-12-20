@@ -28,6 +28,24 @@ type QueryConfig struct {
 	// scrape job. It is validated and rendered with strconv.Quote.
 	Signals  map[string]SignalQueries `json:"signals"`
 	Families map[string]FamilyQueries `json:"families"`
+	// Offenders supplies the instant vectors used only for the Alertmanager
+	// "offenders" annotation. Peer names and endpoints must never be stored in
+	// the decision log, traces or verifier input.
+	Offenders OffenderQueries `json:"offenders"`
+}
+
+// OffenderQueries are per-peer instant queries for the alert mail annotation.
+type OffenderQueries struct {
+	// IdentityPeers returns one value per identity offender peer with peer,
+	// zone and device_type labels (device_type may be empty for the age-only
+	// branch). Higher values sort first.
+	IdentityPeers string `json:"identity_peers"`
+	// IdentityEndpoints returns openward_peer_endpoint_info labels, including
+	// the current endpoint and device_type, for the same peers.
+	IdentityEndpoints string `json:"identity_endpoints"`
+	// DataMovementPeers returns one rx+tx rate per data_movement peer with
+	// peer and zone labels. Higher values sort first.
+	DataMovementPeers string `json:"data_movement_peers"`
 }
 
 // SignalQueries are the instant queries for one signal and the placeholder
@@ -65,7 +83,7 @@ func DefaultQueries() (QueryConfig, error) {
 }
 
 func cloneQueries(q QueryConfig) QueryConfig {
-	out := QueryConfig{Placeholders: q.Placeholders, History: q.History, HistoryJob: q.HistoryJob}
+	out := QueryConfig{Placeholders: q.Placeholders, History: q.History, HistoryJob: q.HistoryJob, Offenders: q.Offenders}
 	out.Signals = make(map[string]SignalQueries, len(q.Signals))
 	for key, value := range q.Signals {
 		out.Signals[key] = value
@@ -79,7 +97,7 @@ func cloneQueries(q QueryConfig) QueryConfig {
 
 // LoadQueries decodes strict JSON and validates it against config.json.
 func LoadQueries(data []byte) (QueryConfig, error) {
-	if err := rejectDuplicateKeys(data, "signals", "families"); err != nil {
+	if err := rejectDuplicateKeys(data, "signals", "families", "offenders"); err != nil {
 		return QueryConfig{}, err
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -183,6 +201,28 @@ func (q QueryConfig) Validate() error {
 		if _, ok := cfg.Families[family]; !ok {
 			return fmt.Errorf("wardbell: queries for unknown family %q", family)
 		}
+	}
+	if err := validateOffenderQuery(q.Offenders.IdentityPeers, "identity_peers", true); err != nil {
+		return err
+	}
+	if err := validateOffenderQuery(q.Offenders.IdentityEndpoints, "identity_endpoints", false); err != nil {
+		return err
+	}
+	if err := validateOffenderQuery(q.Offenders.DataMovementPeers, "data_movement_peers", true); err != nil {
+		return err
+	}
+	return nil
+}
+
+// validateOffenderQuery applies the same placeholder and emptiness checks as
+// the signal queries. Window-based offender queries must use {{window}} so the
+// annotation always follows the configured scoring window.
+func validateOffenderQuery(template, field string, needsWindow bool) error {
+	if err := validateQuery(template, "offenders."+field, "offenders"); err != nil {
+		return err
+	}
+	if needsWindow && !strings.Contains(template, "{{window}}") {
+		return fmt.Errorf("wardbell: offenders.%s query must use the {{window}} placeholder", field)
 	}
 	return nil
 }
