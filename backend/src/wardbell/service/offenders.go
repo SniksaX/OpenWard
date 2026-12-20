@@ -217,6 +217,9 @@ func offenderEndpoints(samples []offenderSample) map[string]offenderEndpoint {
 func buildOffenders(samples []offenderSample, endpoints map[string]offenderEndpoint, family string) []offender {
 	byPeer := make(map[string]offender, len(samples))
 	for _, sample := range samples {
+		if sample.value <= 0 {
+			continue
+		}
 		peer := cleanOffenderText(sample.labels["peer"])
 		if peer == "" {
 			continue
