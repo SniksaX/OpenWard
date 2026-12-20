@@ -468,3 +468,127 @@ func TestOffendersExcludeZeroValuePeers(t *testing.T) {
 		}
 	})
 }
+
+func TestOffendersOnlyIncludeDecisionFamilies(t *testing.T) {
+	t.Run("floor family below one is included while a 0.01 family is excluded", func(t *testing.T) {
+		svc, prom, _, queries, _ := newFixtures(t)
+		prom.setVector(t, queries.Offenders.IdentityPeers, []fakeVectorSample{
+			peerVector("desk-floor", "admin", "desktop", "5"),
+		})
+		prom.setVector(t, queries.Offenders.DataMovementPeers, []fakeVectorSample{
+			peerVector("laptop-small", "admin", "desktop", "3"),
+		})
+		prom.setVector(t, queries.Offenders.IdentityEndpoints, []fakeVectorSample{
+			endpointVector("desk-floor", "admin", "desktop", "198.51.100.50:51820", 1700000000),
+			endpointVector("laptop-small", "admin", "desktop", "198.51.100.51:51820", 1700000000),
+		})
+		output := wardbell.Output{
+			Band:         wardbell.BandGrey,
+			FloorApplied: true,
+			FloorFamily:  "identity",
+			Families: []wardbell.FamilyScore{
+				{ID: "identity", X: 0.01, Score: 0.2},
+				{ID: "data_movement", X: 0.0012, Score: 0.01},
+			},
+		}
+
+		got := svc.offenderAnnotation(context.Background(), output)
+		want := "identity: desk-floor (admin, desktop, 198.51.100.50:51820)"
+		if got != want {
+			t.Fatalf("offenders annotation = %q, want only the floor family %q", got, want)
+		}
+	})
+
+	t.Run("family score at the placeholder threshold is included", func(t *testing.T) {
+		svc, prom, _, queries, _ := newFixtures(t)
+		prom.setVector(t, queries.Offenders.IdentityPeers, []fakeVectorSample{
+			peerVector("desk-one", "admin", "desktop", "5"),
+		})
+		prom.setVector(t, queries.Offenders.DataMovementPeers, []fakeVectorSample{
+			peerVector("laptop-small", "admin", "desktop", "3"),
+		})
+		prom.setVector(t, queries.Offenders.IdentityEndpoints, []fakeVectorSample{
+			endpointVector("desk-one", "admin", "desktop", "198.51.100.60:51820", 1700000000),
+			endpointVector("laptop-small", "admin", "desktop", "198.51.100.61:51820", 1700000000),
+		})
+		output := wardbell.Output{
+			Band: wardbell.BandGrey,
+			Families: []wardbell.FamilyScore{
+				{ID: "identity", X: 0.05, Score: PlaceholderOffenderMinFamilyScore},
+				{ID: "data_movement", X: 0.0012, Score: 0.01},
+			},
+		}
+
+		got := svc.offenderAnnotation(context.Background(), output)
+		want := "identity: desk-one (admin, desktop, 198.51.100.60:51820)"
+		if got != want {
+			t.Fatalf("offenders annotation = %q, want the family at the threshold %q", got, want)
+		}
+	})
+
+	t.Run("families below one without a floor emit nothing", func(t *testing.T) {
+		svc, prom, _, queries, _ := newFixtures(t)
+		prom.setVector(t, queries.Offenders.IdentityPeers, []fakeVectorSample{
+			peerVector("desk-small", "admin", "desktop", "5"),
+		})
+		prom.setVector(t, queries.Offenders.DataMovementPeers, []fakeVectorSample{
+			peerVector("laptop-small", "admin", "desktop", "3"),
+		})
+		prom.setVector(t, queries.Offenders.IdentityEndpoints, []fakeVectorSample{
+			endpointVector("desk-small", "admin", "desktop", "198.51.100.70:51820", 1700000000),
+			endpointVector("laptop-small", "admin", "desktop", "198.51.100.71:51820", 1700000000),
+		})
+		output := wardbell.Output{
+			Band: wardbell.BandGrey,
+			Families: []wardbell.FamilyScore{
+				{ID: "identity", X: 0.05, Score: 0.5},
+				{ID: "data_movement", X: 0.0012, Score: 0.01},
+			},
+		}
+
+		if got := svc.offenderAnnotation(context.Background(), output); got != "" {
+			t.Fatalf("offenders annotation = %q, want none for families below 1.0", got)
+		}
+	})
+
+	t.Run("a grey identity alert does not query data_movement at 0.01", func(t *testing.T) {
+		svc, prom, am, queries, _ := newFixtures(t)
+		activateAdminDesktopGrey(t, prom, queries)
+		// rx_spike at 1260 / 1048576 intensity gives data_movement a score near 0.01.
+		prom.setSignal(queries, "rx_spike", "value", "1260")
+		prom.setVector(t, queries.Offenders.IdentityPeers, []fakeVectorSample{
+			peerVector("desk-floor", "admin", "desktop", "5"),
+		})
+		prom.setVector(t, queries.Offenders.DataMovementPeers, []fakeVectorSample{
+			peerVector("laptop-small", "admin", "desktop", "3"),
+		})
+		prom.setVector(t, queries.Offenders.IdentityEndpoints, []fakeVectorSample{
+			endpointVector("desk-floor", "admin", "desktop", "198.51.100.80:51820", 1700000000),
+			endpointVector("laptop-small", "admin", "desktop", "198.51.100.81:51820", 1700000000),
+		})
+
+		decision, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if decision.Band != wardbell.BandGrey || !decision.FloorApplied || !decision.Posted {
+			t.Fatalf("decision = %+v, want posted grey identity floor", decision)
+		}
+		var dataScore float64
+		foundData := false
+		for _, family := range decision.Families {
+			if family.Name == "data_movement" {
+				dataScore = family.Score
+				foundData = true
+			}
+		}
+		if !foundData || dataScore <= 0 || dataScore >= PlaceholderOffenderMinFamilyScore {
+			t.Fatalf("data_movement score = %v (found=%v), want a small positive score below %v", dataScore, foundData, PlaceholderOffenderMinFamilyScore)
+		}
+		got := am.last(t).Annotations["offenders"]
+		want := "identity: desk-floor (admin, desktop, 198.51.100.80:51820)"
+		if got != want {
+			t.Fatalf("offenders annotation = %q, want only identity at data_movement score %v", got, dataScore)
+		}
+	})
+}
