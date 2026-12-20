@@ -356,6 +356,26 @@ gate reports them as `KNOWN GAP` instead of failing; if either later reaches
 `grey` or above the gate fails and asks for it to be removed from `known_gaps`.
 No weight, scale or threshold was retuned.
 
+### First real traces
+
+The first real trace set covers nine idle, upload and download runs (three
+each), one mobile endpoint change and one `service_down` run. It contains 170
+benign ticks: every tick scored `ignore`, no alert mail was sent, and the
+maximum score was 10.98.
+
+`disk_used_high` was a level signal treated as a deviation, so its rolling
+median did not make sense and it stayed at about x=0.67 with disk at 49 %
+against a 39 % median. It now uses the absolute 70 % floor (`vector(0.7)`) with
+the unchanged 0.15 scale: it contributes zero below 70 % and reaches intensity
+1 at 85 %.
+
+Known limit: with one peer, the identity family cannot reach the grey band on
+its own (its maximum is about 12.5), so a stolen key alone does not alert. This
+needs a follow-up version.
+
+Weights, thresholds and scales remain placeholders; no accuracy, precision or
+AI contribution is claimed.
+
 ### Known gaps
 
 A lone endpoint change or a lone lateral rule drop does not reach `grey` with
