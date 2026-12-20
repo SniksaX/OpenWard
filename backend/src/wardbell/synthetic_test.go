@@ -191,7 +191,7 @@ func TestGenerateSyntheticTraces(t *testing.T) {
 	}
 	wantBands := map[string]string{
 		"server_pings_user":           BandSendDirect,
-		"port_scan_guest_or_employee": BandIgnore,
+		"port_scan_guest_or_employee": BandGrey,
 		"stolen_key_new_endpoint":     BandIgnore,
 		"tunnel_or_service_down":      BandSendDirect,
 		"large_legitimate_download":   BandIgnore,
@@ -322,8 +322,7 @@ func TestDeclaredKnownGaps(t *testing.T) {
 		t.Fatalf("ValidateKnownGaps: %v", err)
 	}
 	want := map[string]string{
-		"port_scan_guest_or_employee": "grey",
-		"stolen_key_new_endpoint":     "grey",
+		"stolen_key_new_endpoint": "grey",
 	}
 	if len(golden.KnownGaps) != len(want) {
 		t.Fatalf("known gaps = %+v, want exactly %v", golden.KnownGaps, want)
@@ -343,7 +342,6 @@ func TestKnownGapMechanism(t *testing.T) {
 			t.Fatalf("BuildGolden: %v", err)
 		}
 		golden.KnownGaps = []KnownGap{
-			{Scenario: "port_scan_guest_or_employee", ExpectedBand: BandGrey, Reason: "lone lateral rule drop is unvalidated"},
 			{Scenario: "stolen_key_new_endpoint", ExpectedBand: BandGrey, Reason: "endpoint plus moderate volume is unvalidated"},
 		}
 		return golden
@@ -355,33 +353,33 @@ func TestKnownGapMechanism(t *testing.T) {
 			t.Fatalf("gate failures = %v, want none for declared known gaps", failures)
 		}
 		reports := KnownGapReports(golden)
-		if len(reports) != 2 {
-			t.Fatalf("KNOWN GAP reports = %v, want 2", reports)
+		if len(reports) != 1 {
+			t.Fatalf("KNOWN GAP reports = %v, want 1", reports)
 		}
 		for _, report := range reports {
-			if !strings.HasPrefix(report, "KNOWN GAP:") {
-				t.Fatalf("report = %q, want KNOWN GAP prefix", report)
+			if !strings.HasPrefix(report, "KNOWN GAP:") || !strings.Contains(report, "stolen_key_new_endpoint") {
+				t.Fatalf("report = %q, want KNOWN GAP prefix for stolen_key_new_endpoint", report)
 			}
 		}
-		if list := KnownGapList(golden); len(list) != 2 {
-			t.Fatalf("known gap list = %v, want 2 lines", list)
+		if list := KnownGapList(golden); len(list) != 1 {
+			t.Fatalf("known gap list = %v, want 1 line", list)
 		}
 	})
 
 	t.Run("meeting expected band fails and asks for removal", func(t *testing.T) {
 		golden := build()
-		for i := range golden.Traces {
-			if golden.Traces[i].Scenario == "stolen_key_new_endpoint" {
-				golden.Traces[i].Band = BandGrey
-			}
-		}
+		golden.KnownGaps = append(golden.KnownGaps, KnownGap{
+			Scenario:     "port_scan_guest_or_employee",
+			ExpectedBand: BandGrey,
+			Reason:       "lone lateral rule drop is now handled by the lateral grey floor",
+		})
 		failures := GateFailures(golden)
-		if len(failures) != 1 || !strings.Contains(failures[0], "remove from known_gaps") {
-			t.Fatalf("gate failures = %v, want remove-from-known_gaps failure", failures)
+		if len(failures) != 1 || !strings.Contains(failures[0], "port_scan_guest_or_employee") || !strings.Contains(failures[0], "remove from known_gaps") {
+			t.Fatalf("gate failures = %v, want one remove-from-known_gaps failure for port_scan_guest_or_employee", failures)
 		}
 		reports := KnownGapReports(golden)
-		if len(reports) != 1 || !strings.Contains(reports[0], "port_scan_guest_or_employee") {
-			t.Fatalf("KNOWN GAP reports = %v, want only the still-missing port scan", reports)
+		if len(reports) != 1 || !strings.Contains(reports[0], "stolen_key_new_endpoint") {
+			t.Fatalf("KNOWN GAP reports = %v, want only the still-missing stolen key", reports)
 		}
 	})
 

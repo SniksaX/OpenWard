@@ -96,10 +96,10 @@
     {
       "scenario": "port_scan_guest_or_employee",
       "label": "real",
-      "band": "ignore",
+      "band": "grey",
       "score": 9.09090909090909,
       "confidence": 0.6875,
-      "floor_applied": false,
+      "floor_applied": true,
       "window": {
         "minutes": 5,
         "signals": [
@@ -768,11 +768,6 @@
     }
   ],
   "known_gaps": [
-    {
-      "scenario": "port_scan_guest_or_employee",
-      "expected_band": "grey",
-      "reason": "a lone lateral rule drop reaches only x=1 at intensity 1 (20/2.2 = 9.09), below the placeholder grey band; unvalidated until real port-scan traces exist"
-    },
     {
       "scenario": "stolen_key_new_endpoint",
       "expected_band": "grey",

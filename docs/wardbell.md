@@ -179,9 +179,9 @@ prioritary over the grey floors; identity is evaluated before lateral. A lone
 `send_direct` and is scored normally. The restricted availability floor is a
 design decision, not a gate workaround: the availability weight is 10, so
 availability signals that represent a real outage use the floor, while scrape
-blips stay in the normal bands. The lateral threshold 0.5 is a placeholder; the
-synthetic port-scan band changes with it, so the golden must be refreshed
-deliberately (see the lab results and known gaps below).
+blips stay in the normal bands. The lateral threshold 0.5 is a placeholder.
+With this floor the synthetic port-scan band changes to `grey`; the golden has
+been refreshed deliberately (see the lab results and known gaps below).
 
 **Expected behavior:** in shadow mode, every new IP for an admin desktop peer
 (`device_type` desktop or unknown) produces a `grey` band and a warning email,
@@ -415,14 +415,11 @@ change (weights, scales and thresholds were not retuned):
 | Planned maintenance window | `ignore` (0.00) | `ignore` (0.00) |
 
 The floor scenarios still send. Before the lateral grey floor, the port-scan
-and stolen-key scenarios scored 9.09 and 14.59 and landed in `ignore`; they are
-declared in the golden file's `known_gaps` section with intended expected band
-`grey`. The lateral floor now places a lone lateral drop in `grey` because its
-family `x_f` is above 0.5 even though the score remains 9.09. The committed
-synthetic replay golden still has the old port-scan known-gap entry and must be
-refreshed deliberately; with the current floor the replay gate reports that
-scenario as meeting its expected band and asks for the gap to be removed. The
-stolen-key scenario remains below `grey` on score alone and stays a known gap.
+and stolen-key scenarios scored 9.09 and 14.59 and landed in `ignore`. The
+lateral floor now places a lone lateral drop in `grey` because its family `x_f`
+is above 0.5 even though the score remains 9.09. The synthetic replay golden has
+been refreshed: the synthetic port-scan gap is closed by the lateral floor
+(synthetic only), and the synthetic stolen-key scenario remains a known gap.
 No weight, scale or threshold was retuned.
 
 ### First real traces
@@ -493,11 +490,10 @@ not retuned placeholders. The remaining synthetic scenario known gap is:
   to include `rx_spike` and `tx_spike`. It now scores 14.59 (identity 9.09 plus
   data_movement 5.50), still below `grey` and therefore still a known gap.
 
-The committed synthetic replay golden still lists `port_scan_guest_or_employee`
-as the second known gap and still expects `ignore`; refreshing it is outside
-this change and must be done deliberately. Until then, the replay gate reports
-the new lateral `grey` band as meeting that expected band and asks for the gap
-to be removed.
+The synthetic replay golden has been refreshed: `port_scan_guest_or_employee`
+is recorded in `grey` with the lateral floor and is no longer a known gap
+(synthetic only); `stolen_key_new_endpoint` remains the only synthetic known
+gap.
 
 Lateral and isolation scenarios cannot be recorded with the current fault
 injection scripts until a server peer exists: the mirror-drop and lateral-drop
