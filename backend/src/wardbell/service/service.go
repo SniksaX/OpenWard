@@ -452,9 +452,8 @@ func (s *Service) Tick(ctx context.Context) (Decision, error) {
 		return decision, nil
 	}
 
-	labels, annotations := normalAlert(ev.window, ev.output)
 	key := decision.Band + "|" + decision.TopFamily
-	posted, deduplicated, postFailure := s.postOrDedup(ctx, now, key, labels, annotations)
+	posted, deduplicated, postFailure := s.postNormalAlert(ctx, now, key, ev.window, ev.output)
 	decision.Posted = posted
 	decision.Deduplicated = deduplicated
 	decision.PostFailure = postFailure
@@ -1069,8 +1068,27 @@ func (s *Service) postOrDedup(ctx context.Context, now time.Time, key string, la
 	return s.postOrDedupSlot(ctx, now, key, labels, annotations, &s.state.active)
 }
 
+// postNormalAlert posts a normal scoring alert. The best-effort offender
+// lookup runs only when the alert is actually going to be posted, never for
+// self-failure, history-failure or resolved alerts. An offender lookup error
+// leaves the annotations unchanged and the alert is still posted.
+func (s *Service) postNormalAlert(ctx context.Context, now time.Time, key string, window wardbell.Window, output wardbell.Output) (posted, deduplicated, postFailure bool) {
+	if dedupAlert(s.state.active, now, key) {
+		return false, true, false
+	}
+	labels, annotations := normalAlert(window, output)
+	if offenders := s.offenderAnnotation(ctx, output); offenders != "" {
+		annotations["offenders"] = offenders
+	}
+	return s.postOrDedupSlot(ctx, now, key, labels, annotations, &s.state.active)
+}
+
+func dedupAlert(slot *activeAlert, now time.Time, key string) bool {
+	return slot != nil && slot.key == key && now.Sub(slot.lastPost) < PlaceholderDedupWindow
+}
+
 func (s *Service) postOrDedupSlot(ctx context.Context, now time.Time, key string, labels, annotations map[string]string, slot **activeAlert) (posted, deduplicated, postFailure bool) {
-	if *slot != nil && (*slot).key == key && now.Sub((*slot).lastPost) < PlaceholderDedupWindow {
+	if dedupAlert(*slot, now, key) {
 		return false, true, false
 	}
 	if err := s.postAlert(ctx, labels, annotations, nil); err != nil {

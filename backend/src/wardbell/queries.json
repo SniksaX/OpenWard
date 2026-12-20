@@ -149,5 +149,10 @@
       "peers_involved": "count(openward_peers_active)",
       "samples": "max(count_over_time(openward_peers_active[{{window}}]))"
     }
+  },
+  "offenders": {
+    "identity_peers": "max by (peer, zone, device_type) ((increase(openward_peer_endpoint_changes_total[{{window}}]) > 0) or (increase(openward_peer_endpoint_new_ip_total[{{window}}]) > 0) or (openward_peer_age_seconds < 3600))",
+    "identity_endpoints": "openward_peer_endpoint_info",
+    "data_movement_peers": "sum by (peer, zone) (rate(openward_peer_receive_bytes_total[{{window}}])) + sum by (peer, zone) (rate(openward_peer_transmit_bytes_total[{{window}}]))"
   }
 }
