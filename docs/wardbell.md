@@ -249,13 +249,16 @@ as the signal queries.
 | `data_movement` | Top peers by receive plus transmit rate, sorted by descending value. | peer, zone, device type |
 
 `isolation_breach`, `lateral`, `availability` and `host_stress` have no per-peer
-attribution and emit no offenders. Only peers with a value above 0 are eligible;
-a zero-value peer never fills a top-three slot, and a family with no positive
-peer is omitted from the annotation. The annotation is capped at three peers per
-family and 300 characters total; line breaks and control characters are
-removed. A query error or timeout is ignored: the alert is still posted without
-`offenders`. Self-failure and history-failure alerts never carry it. This is a
-fictitious format example:
+attribution and emit no offenders. Only families that count in the decision are
+queried: the family that owns the applied floor, or a family whose score is at
+least the placeholder `PlaceholderOffenderMinFamilyScore` (1.0). A family below
+that score that does not own the floor adds no peers to the mail. Only peers
+with a value above 0 are eligible; a zero-value peer never fills a top-three
+slot, and a family with no positive peer is omitted from the annotation. The
+annotation is capped at three peers per family and 300 characters total; line
+breaks and control characters are removed. A query error or timeout is ignored:
+the alert is still posted without `offenders`. Self-failure and history-failure
+alerts never carry it. This is a fictitious format example:
 
 ```text
 identity: My_phone (admin, mobile, 198.51.100.10:51820); data_movement: laptop (admin, desktop)
