@@ -146,7 +146,13 @@ func (q QueryConfig) Validate() error {
 		if err := validateQuery(queries.FiresInBaseline, "fires_in_baseline", id); err != nil {
 			return err
 		}
-		if !strings.Contains(queries.BaselineMedian, "[7d:{{window}}]") {
+		if id == "disk_used_high" {
+			// disk_used_high is an absolute level signal: its baseline is the
+			// constant 70 % floor, not a rolling median.
+			if strings.TrimSpace(queries.BaselineMedian) != "vector(0.7)" {
+				return fmt.Errorf("wardbell: signal %q baseline_median must be the constant floor vector(0.7)", id)
+			}
+		} else if !strings.Contains(queries.BaselineMedian, "[7d:{{window}}]") {
 			return fmt.Errorf("wardbell: signal %q baseline_median must use the [7d:{{window}}] subquery step", id)
 		}
 		if !strings.Contains(queries.FiresInBaseline, "[7d:{{window}}]") {
