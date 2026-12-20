@@ -39,6 +39,10 @@ const (
 	MaxResponseBytes = 1 << 20
 	// PlaceholderDedupWindow is the placeholder re-post suppression window.
 	PlaceholderDedupWindow = 10 * time.Minute
+	// PlaceholderFiringTTL is the explicit endsAt lifetime of every firing
+	// alert: the placeholder dedup window plus the 5 minute Alertmanager
+	// resolve_timeout margin. Both values are placeholders.
+	PlaceholderFiringTTL = PlaceholderDedupWindow + 5*time.Minute
 	// PlaceholderResolveTicks is the number of consecutive ignore ticks before
 	// an active alert is resolved.
 	PlaceholderResolveTicks = 2
@@ -1091,7 +1095,8 @@ func (s *Service) postOrDedupSlot(ctx context.Context, now time.Time, key string
 	if dedupAlert(*slot, now, key) {
 		return false, true, false
 	}
-	if err := s.postAlert(ctx, labels, annotations, nil); err != nil {
+	firingEndsAt := now.Add(PlaceholderFiringTTL)
+	if err := s.postAlert(ctx, labels, annotations, &firingEndsAt); err != nil {
 		return false, false, true
 	}
 	*slot = &activeAlert{key: key, labels: labels, annotations: annotations, lastPost: now}
