@@ -124,3 +124,28 @@ func TestDefaultGroups(t *testing.T) {
 		t.Fatalf("default groups leaked mutation: %v", again.Groups)
 	}
 }
+
+func TestDefaultFloors(t *testing.T) {
+	cfg, err := DefaultConfig()
+	if err != nil {
+		t.Fatalf("DefaultConfig: %v", err)
+	}
+	if len(cfg.Floors) != 4 {
+		t.Fatalf("floors = %d, want 4", len(cfg.Floors))
+	}
+	wantFamilies := []string{"isolation_breach", "availability", "identity", "lateral"}
+	for i, family := range wantFamilies {
+		if cfg.Floors[i].Family != family {
+			t.Fatalf("floor %d family = %q, want %q", i, cfg.Floors[i].Family, family)
+		}
+	}
+	lateral := cfg.Floors[3]
+	if lateral.Band != BandGrey || lateral.XAbove != 0.5 || len(lateral.Signals) != 0 {
+		t.Fatalf("lateral floor = %+v, want grey at x_above 0.5 over the whole family", lateral)
+	}
+	for i := 0; i < 2; i++ {
+		if cfg.Floors[i].Band != BandSendDirect {
+			t.Fatalf("floor %d band = %q, want the send_direct floors first", i, cfg.Floors[i].Band)
+		}
+	}
+}

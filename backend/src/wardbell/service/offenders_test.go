@@ -374,3 +374,97 @@ func TestOffendersOmittedForUnattributedFamilies(t *testing.T) {
 		t.Fatalf("offenders annotation emitted for isolation: %v", alert.Annotations)
 	}
 }
+
+func TestOffendersExcludeZeroValuePeers(t *testing.T) {
+	t.Run("zeros are dropped even when fewer than three positives remain", func(t *testing.T) {
+		svc, prom, am, queries, _ := newFixtures(t)
+		activateAdminDesktopGrey(t, prom, queries)
+		prom.setSignal(queries, "rx_spike", "value", "1048576")
+		prom.setVector(t, queries.Offenders.IdentityPeers, []fakeVectorSample{
+			peerVector("aaa-zero", "admin", "desktop", "0"),
+			peerVector("desk-one", "admin", "desktop", "5"),
+		})
+		prom.setVector(t, queries.Offenders.DataMovementPeers, []fakeVectorSample{
+			peerVector("aaa-zero-data", "admin", "desktop", "0"),
+			peerVector("laptop", "admin", "desktop", "3"),
+		})
+		prom.setVector(t, queries.Offenders.IdentityEndpoints, []fakeVectorSample{
+			endpointVector("aaa-zero", "admin", "desktop", "198.51.100.10:51820", 1700000000),
+			endpointVector("desk-one", "admin", "desktop", "198.51.100.11:51820", 1700000000),
+			endpointVector("aaa-zero-data", "admin", "desktop", "198.51.100.20:51820", 1700000000),
+			endpointVector("laptop", "admin", "desktop", "198.51.100.21:51820", 1700000000),
+		})
+
+		decision, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if !decision.Posted || decision.Band != wardbell.BandGrey {
+			t.Fatalf("decision = %+v, want posted grey", decision)
+		}
+		got := am.last(t).Annotations["offenders"]
+		want := "identity: desk-one (admin, desktop, 198.51.100.11:51820); data_movement: laptop (admin, desktop)"
+		if got != want {
+			t.Fatalf("offenders annotation = %q, want %q", got, want)
+		}
+		for _, zero := range []string{"aaa-zero", "aaa-zero-data"} {
+			if strings.Contains(got, zero) {
+				t.Fatalf("zero-value peer %q appeared in %q", zero, got)
+			}
+		}
+	})
+
+	t.Run("a family with only zero values is absent", func(t *testing.T) {
+		svc, prom, am, queries, _ := newFixtures(t)
+		activateAdminDesktopGrey(t, prom, queries)
+		prom.setSignal(queries, "rx_spike", "value", "1048576")
+		prom.setVector(t, queries.Offenders.IdentityPeers, []fakeVectorSample{
+			peerVector("zero-ident", "admin", "desktop", "0"),
+		})
+		prom.setVector(t, queries.Offenders.DataMovementPeers, []fakeVectorSample{
+			peerVector("laptop", "admin", "desktop", "3"),
+		})
+		prom.setVector(t, queries.Offenders.IdentityEndpoints, []fakeVectorSample{
+			endpointVector("zero-ident", "admin", "desktop", "198.51.100.30:51820", 1700000000),
+			endpointVector("laptop", "admin", "desktop", "198.51.100.31:51820", 1700000000),
+		})
+
+		if _, err := svc.Tick(context.Background()); err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		got := am.last(t).Annotations["offenders"]
+		if got != "data_movement: laptop (admin, desktop)" {
+			t.Fatalf("offenders annotation = %q, want only data_movement", got)
+		}
+		if strings.Contains(got, "identity:") || strings.Contains(got, "zero-ident") {
+			t.Fatalf("zero-only identity family appeared in %q", got)
+		}
+	})
+
+	t.Run("all zero values omit the annotation", func(t *testing.T) {
+		svc, prom, am, queries, _ := newFixtures(t)
+		activateAdminDesktopGrey(t, prom, queries)
+		prom.setSignal(queries, "rx_spike", "value", "1048576")
+		prom.setVector(t, queries.Offenders.IdentityPeers, []fakeVectorSample{
+			peerVector("zero-ident", "admin", "desktop", "0"),
+		})
+		prom.setVector(t, queries.Offenders.DataMovementPeers, []fakeVectorSample{
+			peerVector("zero-data", "admin", "desktop", "0"),
+		})
+		prom.setVector(t, queries.Offenders.IdentityEndpoints, []fakeVectorSample{
+			endpointVector("zero-ident", "admin", "desktop", "198.51.100.40:51820", 1700000000),
+			endpointVector("zero-data", "admin", "desktop", "198.51.100.41:51820", 1700000000),
+		})
+
+		decision, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if !decision.Posted {
+			t.Fatalf("decision = %+v, want posted alert", decision)
+		}
+		if _, ok := am.last(t).Annotations["offenders"]; ok {
+			t.Fatalf("offenders annotation emitted for all-zero peers: %v", am.last(t).Annotations)
+		}
+	})
+}

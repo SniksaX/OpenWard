@@ -81,10 +81,11 @@ func TestGoldenScores(t *testing.T) {
 		familyChecks map[string]float64
 	}{
 		{
-			name:      "lateral alone",
+			name:      "lateral alone floors to grey",
 			signals:   []Signal{lateral},
 			wantScore: 6.9,
-			wantBand:  BandIgnore,
+			wantBand:  BandGrey,
+			wantFloor: true,
 			familyChecks: map[string]float64{
 				"lateral": 6.9,
 			},
@@ -99,20 +100,22 @@ func TestGoldenScores(t *testing.T) {
 			},
 		},
 		{
-			name:      "lateral and identity stay ignore",
+			name:      "lateral and identity floor to grey",
 			signals:   []Signal{lateral, identity},
 			wantScore: 14.5,
-			wantBand:  BandIgnore,
+			wantBand:  BandGrey,
+			wantFloor: true,
 			familyChecks: map[string]float64{
 				"lateral":  6.9,
 				"identity": 7.6,
 			},
 		},
 		{
-			name:      "identity data and lateral reach grey",
+			name:      "identity data and lateral reach grey with lateral floor",
 			signals:   append([]Signal{lateral, identity}, data...),
 			wantScore: 20.0,
 			wantBand:  BandGrey,
+			wantFloor: true,
 			familyChecks: map[string]float64{
 				"lateral":       6.9,
 				"identity":      7.6,
@@ -793,14 +796,21 @@ func TestUncalibratedFloorSignals(t *testing.T) {
 		}
 	})
 
-	t.Run("lateral with zero history is ignore", func(t *testing.T) {
+	t.Run("lateral with zero history floors to grey", func(t *testing.T) {
 		window := goldenWindow(uncalibratedSignal("lateral_drop_guest_to_all", 100))
 		output, err := Score(window)
 		if err != nil {
 			t.Fatalf("Score: %v", err)
 		}
-		if !output.Uncalibrated || output.FloorApplied || output.Band != BandIgnore || output.Score != 0 {
-			t.Fatalf("output = %+v, want uncalibrated ignore with zero score", output)
+		if !output.Uncalibrated || !output.FloorApplied || output.Band != BandGrey || output.FloorFamily != "lateral" {
+			t.Fatalf("output = %+v, want uncalibrated grey lateral floor", output)
+		}
+		if output.Score <= 0 {
+			t.Fatalf("score = %v, want positive", output.Score)
+		}
+		lateralFamily := familyByName(t, output, "lateral")
+		if len(lateralFamily.Signals) != 1 || math.Abs(lateralFamily.Signals[0].IDFNorm-cfg.IDFFloorUncalibrated) > 1e-9 || lateralFamily.Signals[0].Idf != 0 {
+			t.Fatalf("lateral signals = %+v, want raw idf 0 and idf_norm floor %v", lateralFamily.Signals, cfg.IDFFloorUncalibrated)
 		}
 	})
 
@@ -837,7 +847,9 @@ func TestFloorFamily(t *testing.T) {
 	}{
 		{name: "isolation", window: goldenWindow(obs("mirror_drop_server_to_admin", 5)), want: "isolation_breach"},
 		{name: "availability", window: goldenWindow(obs("service_down", 1)), want: "availability"},
-		{name: "none", window: goldenWindow(obs("lateral_drop_guest_to_all", 6.2972)), want: ""},
+		{name: "lateral", window: goldenWindow(obs("lateral_drop_guest_to_all", 6.2972)), want: "lateral"},
+		{name: "lateral below threshold", window: goldenWindow(obs("lateral_drop_guest_to_all", 3)), want: ""},
+		{name: "none", window: goldenWindow(obs("rx_spike", 1500000)), want: ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -886,8 +898,8 @@ func TestIdentityDataLateralReachGrey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Score: %v", err)
 	}
-	if output.Band != BandGrey || output.FloorApplied {
-		t.Fatalf("identity + data_movement + lateral band = %q floor = %v, want grey without floor", output.Band, output.FloorApplied)
+	if output.Band != BandGrey || !output.FloorApplied || output.FloorFamily != "lateral" {
+		t.Fatalf("identity + data_movement + lateral band = %q floor = %v family = %q, want grey with lateral floor", output.Band, output.FloorApplied, output.FloorFamily)
 	}
 }
 
@@ -1057,6 +1069,61 @@ func TestSinglePeerIdentityStaysBelowGrey(t *testing.T) {
 	}
 	if output.Band != BandIgnore {
 		t.Fatalf("single-peer identity band = %q, want ignore", output.Band)
+	}
+}
+
+func TestLateralGreyFloor(t *testing.T) {
+	cfg, err := DefaultConfig()
+	if err != nil {
+		t.Fatalf("DefaultConfig: %v", err)
+	}
+	scale := cfg.Scales["lateral_drop_guest_to_all"]
+
+	window := goldenWindow(obs("lateral_drop_guest_to_all", scale))
+	output, err := cfg.Score(window)
+	if err != nil {
+		t.Fatalf("Score: %v", err)
+	}
+	lateral := familyByName(t, output, "lateral")
+	if math.Abs(lateral.X-1) > 1e-9 {
+		t.Fatalf("lateral x = %v, want 1 at full intensity and idf_norm 1", lateral.X)
+	}
+	if len(lateral.Signals) != 1 || lateral.Signals[0].Intensity != 1 || lateral.Signals[0].IDFNorm != 1 {
+		t.Fatalf("lateral signals = %+v, want one observation at intensity 1 and idf_norm 1", lateral.Signals)
+	}
+	if output.Band != BandGrey || !output.FloorApplied || output.FloorFamily != "lateral" {
+		t.Fatalf("output = band %q floor %v family %q, want grey with lateral floor", output.Band, output.FloorApplied, output.FloorFamily)
+	}
+	if output.Score >= cfg.Bands.IgnoreBelow {
+		t.Fatalf("lateral score %v reached ignore_below %v; the floor is proving necessary", output.Score, cfg.Bands.IgnoreBelow)
+	}
+	expected := cfg.Weights["lateral"] * (1 / (1 + cfg.SaturationK))
+	if math.Abs(output.Score-expected) > 1e-9 {
+		t.Fatalf("lateral score = %v, want config-derived %v", output.Score, expected)
+	}
+
+	// A family X of 0.3 stays below the 0.5 placeholder floor threshold.
+	window = goldenWindow(obs("lateral_drop_guest_to_all", scale*0.3))
+	output, err = cfg.Score(window)
+	if err != nil {
+		t.Fatalf("Score at x=0.3: %v", err)
+	}
+	lateral = familyByName(t, output, "lateral")
+	if math.Abs(lateral.X-0.3) > 1e-9 {
+		t.Fatalf("lateral x = %v, want 0.3", lateral.X)
+	}
+	if output.Band != BandIgnore || output.FloorApplied || output.FloorFamily != "" {
+		t.Fatalf("output at x=0.3 = band %q floor %v family %q, want ignore without floor", output.Band, output.FloorApplied, output.FloorFamily)
+	}
+
+	// The isolation send_direct floor remains first when both families fire.
+	window = goldenWindow(obs("lateral_drop_guest_to_all", scale), obs("mirror_drop_server_to_admin", cfg.Scales["mirror_drop_server_to_admin"]))
+	output, err = cfg.Score(window)
+	if err != nil {
+		t.Fatalf("Score with isolation: %v", err)
+	}
+	if output.Band != BandSendDirect || !output.FloorApplied || output.FloorFamily != "isolation_breach" {
+		t.Fatalf("lateral + isolation = band %q floor %v family %q, want send_direct isolation floor", output.Band, output.FloorApplied, output.FloorFamily)
 	}
 }
 
