@@ -15,7 +15,6 @@ source "$LAB_DIR/common.sh"
 LAB_IFACE=""
 LAB_PORT=""
 CLEANUP_NAMES=()
-TMP_CONFIG_FILE=""
 
 usage() {
   cat <<USAGE
@@ -28,10 +27,6 @@ USAGE
 
 cleanup() {
   local status=$? name
-  if [[ -n "$TMP_CONFIG_FILE" ]]; then
-    rm -f -- "$TMP_CONFIG_FILE"
-    TMP_CONFIG_FILE=""
-  fi
   if (( ${#CLEANUP_NAMES[@]} > 0 )); then
     for name in "${CLEANUP_NAMES[@]}"; do
       teardown_peer "$name" >/dev/null 2>&1 || true
@@ -106,12 +101,34 @@ route_or_fail() {
   fi
 }
 
-# transform_peer_config reads wg-quick strip output and replaces each Peer
-# Endpoint with the lab veth gateway while forcing PersistentKeepalive 25.
-# The private key is passed only through pipes and a mode-600 temporary file;
-# it is never printed or logged.
+# strip_peer_config keeps only the keys wg(8) accepts, like wg-quick strip.
+# wg-quick is not used: on Ubuntu 25.10 and later an AppArmor profile confines
+# it and denies reading /etc/openward-lab, even as root.
+strip_peer_config() {
+  # shellcheck disable=SC2016 # awk program, not shell expansion
+  lab_as_root awk '
+    /^[[:space:]]*\[/ { print; next }
+    {
+      line = $0
+      sub(/#.*/, "", line)
+      if (line !~ /=/) next
+      key = line
+      sub(/[[:space:]]*=.*/, "", key)
+      gsub(/^[[:space:]]+/, "", key)
+      key = tolower(key)
+      if (key == "privatekey" || key == "listenport" || key == "fwmark" || key == "publickey" ||
+          key == "presharedkey" || key == "allowedips" || key == "endpoint" || key == "persistentkeepalive") {
+        print line
+      }
+    }' "$1"
+}
+
+# transform_peer_config prints the stripped config with each Peer Endpoint
+# replaced by the lab veth gateway and PersistentKeepalive forced to 25.
+# The private key is passed only through variables and pipes; it is never
+# printed or logged.
 transform_peer_config() {
-  local stripped="$1" endpoint="$2" transformed="$3"
+  local stripped="$1" endpoint="$2"
   printf '%s\n' "$stripped" | awk -v endpoint="$endpoint" '
     function flush_peer() {
       if (in_peer) {
@@ -145,7 +162,7 @@ transform_peer_config() {
     }
     { print }
     END { flush_peer() }
-  ' >"$transformed"
+  '
 }
 
 peer_addresses() {
@@ -154,7 +171,7 @@ peer_addresses() {
 }
 
 bring_up_peer() {
-  local name="$1" n namespace hostveth peerveth hostcidr nscidr conf stripped addresses address endpoint tmpfile
+  local name="$1" n namespace hostveth peerveth hostcidr nscidr conf stripped prepared addresses address endpoint
   n="$(lab_peer_index "$name")"
   namespace="$(lab_namespace_for "$name")"
   hostveth="$(lab_host_veth_for "$n")"
@@ -164,8 +181,7 @@ bring_up_peer() {
 
   route_or_fail "$name" "up (before)"
   conf="$(lab_validate_config_file "$name")"
-  require_cmd wg-quick
-  stripped="$(lab_as_root wg-quick strip "$conf")"
+  stripped="$(strip_peer_config "$conf")"
   if [[ "$stripped" != *"[Peer]"* ]]; then
     fail "peer config $conf has no [Peer] section"
   fi
@@ -175,11 +191,8 @@ bring_up_peer() {
   fi
   endpoint="10.77.$n.1:$LAB_PORT"
 
-  tmpfile="$(mktemp)"
-  TMP_CONFIG_FILE="$tmpfile"
-  chmod 600 "$tmpfile"
-  transform_peer_config "$stripped" "$endpoint" "$tmpfile"
-  if ! grep -q "^Endpoint = 10\.77\.$n\.1:$LAB_PORT$" "$tmpfile" || ! grep -q '^PersistentKeepalive = 25$' "$tmpfile"; then
+  prepared="$(transform_peer_config "$stripped" "$endpoint")"
+  if ! grep -q "^Endpoint = 10\.77\.$n\.1:$LAB_PORT$" <<<"$prepared" || ! grep -q '^PersistentKeepalive = 25$' <<<"$prepared"; then
     fail "failed to prepare lab WireGuard config for $name"
   fi
 
@@ -193,9 +206,10 @@ bring_up_peer() {
   lab_as_root ip -n "$namespace" addr add "$nscidr" dev "$peerveth"
   lab_as_root ip -n "$namespace" link set "$peerveth" up
   lab_as_root ip -n "$namespace" link add wg type wireguard
-  lab_as_root ip netns exec "$namespace" wg setconf wg "$tmpfile"
-  rm -f -- "$tmpfile"
-  TMP_CONFIG_FILE=""
+  # Through a pipe, like wg-quick itself (wg setconf ... /dev/fd/N): no
+  # temporary file and no path that an AppArmor profile could refuse.
+  printf '%s\n' "$prepared" | lab_as_root ip netns exec "$namespace" wg setconf wg /dev/stdin
+  prepared=""
 
   local IFS=','
   for address in $addresses; do
@@ -291,7 +305,6 @@ fi
 
 if [[ "$action" == "up" ]]; then
   require_cmd wg
-  require_cmd wg-quick
   if ! LAB_PORT="$(detect_listen_port "$LAB_IFACE")"; then
     fail "cannot read the listening port of lab interface $LAB_IFACE with wg show listen-port"
   fi
