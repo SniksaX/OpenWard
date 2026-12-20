@@ -260,6 +260,11 @@ mail annotation. They are never written to the decision log or journal, traces,
 annotation (which stays `p1..pN`), or the self-failure and history-failure
 alerts.
 
+Every firing alert, including self-failure and history-failure, is posted with
+`endsAt = now + PlaceholderFiringTTL` (placeholder: the 10 minute dedup window
+plus the 5 minute Alertmanager `resolve_timeout`), while explicit resolves still
+use `endsAt = now`.
+
 ### Decision log fields
 
 Each `wardbell once` or `wardbell serve` line remains one JSON object with the
