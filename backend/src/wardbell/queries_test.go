@@ -168,3 +168,110 @@ func TestDiskUsedHighUsesConstantLevelFloor(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminDesktopNewEndpointQueryFilters(t *testing.T) {
+	queries, err := DefaultQueries()
+	if err != nil {
+		t.Fatalf("DefaultQueries: %v", err)
+	}
+	if _, ok := queries.Signals["admin_new_endpoint"]; ok {
+		t.Fatal("old admin_new_endpoint signal still present")
+	}
+	desktop, ok := queries.Signals["admin_desktop_new_endpoint"]
+	if !ok {
+		t.Fatal("admin_desktop_new_endpoint signal missing")
+	}
+	for field, expression := range map[string]string{
+		"value":             desktop.Value,
+		"baseline_median":   desktop.BaselineMedian,
+		"fires_in_baseline": desktop.FiresInBaseline,
+	} {
+		if !strings.Contains(expression, `zone="admin"`) {
+			t.Fatalf("admin_desktop_new_endpoint %s = %q, want zone admin selector", field, expression)
+		}
+		if !strings.Contains(expression, `device_type=~"desktop|unknown"`) {
+			t.Fatalf("admin_desktop_new_endpoint %s = %q, want desktop|unknown device_type selector", field, expression)
+		}
+	}
+	aggregate := queries.Signals["new_endpoint"]
+	for field, expression := range map[string]string{
+		"value":             aggregate.Value,
+		"baseline_median":   aggregate.BaselineMedian,
+		"fires_in_baseline": aggregate.FiresInBaseline,
+	} {
+		if strings.Contains(expression, "device_type") {
+			t.Fatalf("new_endpoint %s = %q must remain aggregate without a device_type filter", field, expression)
+		}
+	}
+}
+
+func TestOffenderQueryValidation(t *testing.T) {
+	queries, err := DefaultQueries()
+	if err != nil {
+		t.Fatalf("DefaultQueries: %v", err)
+	}
+	if queries.Offenders.IdentityPeers == "" || queries.Offenders.IdentityEndpoints == "" || queries.Offenders.DataMovementPeers == "" {
+		t.Fatalf("offender queries are incomplete: %+v", queries.Offenders)
+	}
+	for name, expression := range map[string]string{
+		"identity_peers":      queries.Offenders.IdentityPeers,
+		"data_movement_peers": queries.Offenders.DataMovementPeers,
+	} {
+		if !strings.Contains(expression, "{{window}}") {
+			t.Fatalf("offenders.%s = %q, want {{window}}", name, expression)
+		}
+	}
+	if !strings.Contains(queries.Offenders.IdentityEndpoints, "openward_peer_endpoint_info") {
+		t.Fatalf("identity_endpoints = %q, want endpoint info query", queries.Offenders.IdentityEndpoints)
+	}
+
+	tests := []struct {
+		name   string
+		mutate func(*QueryConfig)
+	}{
+		{name: "empty identity peers", mutate: func(q *QueryConfig) { q.Offenders.IdentityPeers = "" }},
+		{name: "identity peers without window", mutate: func(q *QueryConfig) {
+			q.Offenders.IdentityPeers = "openward_peer_endpoint_changes_total"
+		}},
+		{name: "identity peers unknown placeholder", mutate: func(q *QueryConfig) {
+			q.Offenders.IdentityPeers = "openward_peer_endpoint_changes_total[{{range}}]"
+		}},
+		{name: "empty identity endpoints", mutate: func(q *QueryConfig) { q.Offenders.IdentityEndpoints = "" }},
+		{name: "identity endpoints unknown placeholder", mutate: func(q *QueryConfig) {
+			q.Offenders.IdentityEndpoints = "openward_peer_endpoint_info{{range}}"
+		}},
+		{name: "empty data movement peers", mutate: func(q *QueryConfig) { q.Offenders.DataMovementPeers = "" }},
+		{name: "data movement without window", mutate: func(q *QueryConfig) {
+			q.Offenders.DataMovementPeers = "sum(rate(openward_peer_receive_bytes_total[15m]))"
+		}},
+		{name: "data movement unknown placeholder", mutate: func(q *QueryConfig) {
+			q.Offenders.DataMovementPeers = "rate(openward_peer_receive_bytes_total[{{range}}])"
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mutated, err := DefaultQueries()
+			if err != nil {
+				t.Fatalf("DefaultQueries: %v", err)
+			}
+			tc.mutate(&mutated)
+			if err := mutated.Validate(); err == nil {
+				t.Fatal("Validate() error = nil, want error")
+			}
+		})
+	}
+
+	// DefaultQueries must return a copy of Offenders too.
+	first, err := DefaultQueries()
+	if err != nil {
+		t.Fatalf("DefaultQueries: %v", err)
+	}
+	first.Offenders.IdentityPeers = "mutated"
+	again, err := DefaultQueries()
+	if err != nil {
+		t.Fatalf("DefaultQueries: %v", err)
+	}
+	if again.Offenders.IdentityPeers == "mutated" {
+		t.Fatal("DefaultQueries leaked an Offenders mutation")
+	}
+}
