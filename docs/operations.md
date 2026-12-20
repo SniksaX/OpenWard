@@ -369,6 +369,104 @@ ignore. The alert annotation and summary carry the `uncalibrated` flag. Before
 7 days of data the baseline medians and fire counts are incomplete and scores
 are not meaningful.
 
+## Lab d'attaques
+
+The attack lab records labeled real traces on a disposable lab setup. It is not
+a penetration-testing tool: it sends scripted traffic only from two disposable
+peers that belong to this deployment, inside their own network namespaces.
+
+### Prerequisites
+
+- Run the lab on host `vps-ded0d41e`; `netns.sh` refuses any other hostname.
+- Create `lab-admin` in the dashboard with zone `admin` and device type
+  `desktop`, and `lab-guest` with zone `guest` and device type `desktop`. Do not
+  create a server-zone lab peer: `always_on=1` would keep the availability
+  signal active all the time.
+- Copy each peer config from the dashboard to `/etc/openward-lab/lab-admin.conf`
+  and `/etc/openward-lab/lab-guest.conf`, owned by root with mode `0600`. Treat
+  the private keys as secrets; never paste them into a shell history, an issue
+  or a document. The scripts never print the private key.
+- Wait at least one hour after creating the peers before recording a run, so
+  `young_peer` (age below one hour) is not active. Also wait at least 20 minutes
+  after `netns.sh up` before `lab_stolen_key`, because the first connection is
+  itself a new endpoint IP.
+- The host WireGuard interface is detected from the interface that carries
+  `10.200.200.1` using `ip -o addr`; its listen port is read with
+  `wg show <interface> listen-port`. No interface name is assumed.
+
+### Usage
+
+Run from the repository as your normal user; the scripts call `sudo` for the
+network and state operations they need.
+
+```bash
+scripts/fault-injection/lab/netns.sh up lab-admin lab-guest
+scripts/fault-injection/lab/netns.sh status lab-admin lab-guest
+
+# After at least 20 minutes up (and one hour after peer creation):
+scripts/fault-injection/lab/lab_peers_idle.sh --apply
+scripts/fault-injection/lab/lab_guest_scan.sh --apply
+scripts/fault-injection/lab/lab_stolen_key.sh --apply
+
+scripts/fault-injection/lab/netns.sh down lab-admin lab-guest
+```
+
+All three scenarios are dry runs by default. `--apply` asks for `yes`. Their
+defaults are 240 seconds and a 900 second settle, and collection is delegated to
+`collect_only.sh`. `netns.sh` creates one namespace `ow-<peer>`, a veth pair
+with host address `10.77.<n>.1/24`, a namespace address `10.77.<n>.2/24`, and a
+WireGuard interface inside the namespace with the peer address from its config,
+the endpoint replaced by `10.77.<n>.1:<listen-port>`, keepalive 25, and the
+`10.200.200.0/24` route only inside that namespace. Host operations are limited
+to the veth pair, its `10.77.<n>.1/24` address, the lab namespaces, and read-only
+interface or route checks. Before and after every `up`/`down`,
+`ip route get 10.200.200.2` must still use the lab WireGuard interface;
+otherwise the peer is torn down and the command fails. `down` is idempotent and
+has an interruption cleanup trap.
+
+`lab_stolen_key` changes the lab-admin namespace source address at the middle
+of the window to an address never used for that peer, chosen from
+`10.77.1.2-254`. Used addresses are kept in
+`/etc/openward-lab/used-lab-admin` (root, `0600`) and are never reused because
+the endpoint tracker remembers endpoint IPs for 30 days; the pool is refused
+when exhausted. `lab_guest_scan` reads the real `guest_to_all` rule from
+`backend/src/firewall/firewall.go` (source `10.200.200.200-254`, destination
+`10.200.200.0/24`) and only probes unicast destinations in that subnet, never
+`10.200.200.1` and never the lab-guest address itself. It sends one ping and
+one bash `/dev/tcp` connection (port 80, timeout 1 second) per target at most
+50 packets per second. `lab_peers_idle` records a benign silent window with both
+peers up.
+
+At the end of each scenario the script queries the Prometheus API at
+`http://localhost:9090/api/v1/query` (not the token-protected metrics endpoint)
+and requires a positive increase for the expected signal: `guest_to_all` for
+the scan and `openward_peer_endpoint_new_ip_total{peer="lab-admin"}` for the
+stolen-key run. Every completed window is appended to
+`~/wardbell-runs/lab-windows.tsv` with columns `scenario`, `label`, `start` and
+`end` (ISO UTC), including windows whose verification fails.
+
+### Limits and cleanup
+
+These are scripted attacks on our own disposable peers, not real attackers, and
+the scanner never targets an external address. Every run also enters the seven
+day baseline used by the IDF, so repeated lab runs change the baseline. Keep the
+number of repetitions modest and use `lab-windows.tsv` to exclude lab windows
+from any baseline analysis. With the placeholder settings, the guest scan alone
+is expected to stay below the grey threshold (one lateral signal), while the
+stolen-key admin desktop signal is expected to reach grey through the
+`admin_desktop_new_endpoint` floor. Weights, thresholds and scales remain
+placeholders; no accuracy or security-detection guarantee is claimed.
+
+The scenarios use fixed labels: `real` for the guest scan and stolen-key runs,
+and `benign` for the idle run. The lab assumes that host forwarding is enabled
+and that UDP traffic from the `10.77.<n>.0/24` veth to the WireGuard listen port
+is allowed by the host; those rules cannot be verified by these scripts without
+root on the lab host. After
+the runs, remove the namespaces with `netns.sh down`, optionally delete
+`/etc/openward-lab/used-*`, and delete the two disposable peers in the
+dashboard. Keep `lab-windows.tsv` if the traces are retained, so the same
+windows can be excluded from baseline analysis.
+
 ## Troubleshooting
 
 | Symptom | Cause |
