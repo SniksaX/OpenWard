@@ -208,7 +208,9 @@ if [[ "${1:-}" == "show" ]]; then
   exit 0
 fi
 if [[ "${1:-}" == "setconf" ]]; then
-  if [[ -n "${FAKE_WG_CONF_LOG:-}" && -n "${3:-}" && -f "$3" ]]; then
+  if [[ -n "${FAKE_WG_CONF_LOG:-}" && "${3:-}" == "/dev/stdin" ]]; then
+    cat >"$FAKE_WG_CONF_LOG"
+  elif [[ -n "${FAKE_WG_CONF_LOG:-}" && -n "${3:-}" && -f "$3" ]]; then
     cp "$3" "$FAKE_WG_CONF_LOG"
   fi
   exit 0
@@ -660,8 +662,10 @@ grep -q 'ip -n ow-lab-guest route add 10.200.200.0/24 dev wg' "$FAKE_IP_LOG" || 
 grep -q 'ip -n ow-lab-admin addr add 10.200.200.2/24 dev wg' "$FAKE_IP_LOG" || fail "lab-admin peer address missing"
 grep -q 'ip -n ow-lab-guest addr add 10.200.200.200/24 dev wg' "$FAKE_IP_LOG" || fail "lab-guest peer address missing"
 grep -q 'wg show wg0 listen-port' "$FAKE_WG_LOG" || fail "listen port was not read with wg show"
-grep -q 'wg-quick strip .*lab-admin.conf' "$FAKE_WG_QUICK_LOG" || fail "wg-quick strip missing for lab-admin"
-grep -q 'wg-quick strip .*lab-guest.conf' "$FAKE_WG_QUICK_LOG" || fail "wg-quick strip missing for lab-guest"
+if [[ -s "$FAKE_WG_QUICK_LOG" ]]; then
+  fail "wg-quick was called; AppArmor confines it on Ubuntu 25.10 and later"
+fi
+grep -q 'setconf wg /dev/stdin' "$FAKE_WG_LOG" || fail "wg setconf did not read the config from a pipe"
 if [[ "$(grep -c 'setconf wg' "$FAKE_WG_LOG")" -lt 2 ]]; then
   fail "wg setconf was not called for both peers"
 fi
@@ -670,7 +674,11 @@ if [[ ! -f "$FAKE_WG_CONF_LOG" ]]; then
 fi
 grep -q '^Endpoint = 10.77.2.1:51820$' "$FAKE_WG_CONF_LOG" || fail "peer Endpoint was not replaced by the lab gateway"
 grep -q '^PersistentKeepalive = 25$' "$FAKE_WG_CONF_LOG" || fail "PersistentKeepalive 25 missing"
-if grep -q 'FAKEPRIVATEKEYMUSTNOTLEAK' "$temporary/netns-up.out" "$FAKE_WG_LOG"; then
+grep -q '^PrivateKey = ' "$FAKE_WG_CONF_LOG" || fail "stripped config lost the PrivateKey"
+if grep -qiE '^(Address|DNS|MTU|Table|PreUp|PostUp|PreDown|PostDown|SaveConfig)[[:space:]]*=' "$FAKE_WG_CONF_LOG"; then
+  fail "stripped config still holds wg-quick only keys"
+fi
+if grep -q 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' "$temporary/netns-up.out" "$FAKE_WG_LOG" "$FAKE_IP_LOG" "$FAKE_SUDO_LOG" 2>/dev/null; then
   fail "private key was displayed or logged"
 fi
 if [[ ! -f "$lab_netns_dir/up-lab-admin" || ! -f "$lab_netns_dir/up-lab-guest" ]]; then
