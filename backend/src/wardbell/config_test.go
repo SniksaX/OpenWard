@@ -111,8 +111,8 @@ func TestDefaultGroups(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DefaultConfig: %v", err)
 	}
-	if len(cfg.Groups) != 3 || cfg.Groups["endpoint_changes"] != "endpoint_churn" || cfg.Groups["new_endpoint"] != "endpoint_churn" || cfg.Groups["admin_new_endpoint"] != "endpoint_churn" {
-		t.Fatalf("groups = %v, want endpoint_churn on endpoint_changes, new_endpoint and admin_new_endpoint only", cfg.Groups)
+	if len(cfg.Groups) != 3 || cfg.Groups["endpoint_changes"] != "endpoint_churn" || cfg.Groups["new_endpoint"] != "endpoint_churn" || cfg.Groups["admin_desktop_new_endpoint"] != "endpoint_churn" {
+		t.Fatalf("groups = %v, want endpoint_churn on endpoint_changes, new_endpoint and admin_desktop_new_endpoint only", cfg.Groups)
 	}
 	// DefaultConfig returns a copy: mutating Groups must not affect the next load.
 	cfg.Groups["endpoint_changes"] = "mutated"

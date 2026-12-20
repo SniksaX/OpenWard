@@ -35,7 +35,7 @@ func goldenWindow(signals ...Signal) Window {
 		switch signal.ID {
 		case "lateral_drop_guest_to_all", "lateral_drop_gamer_to_internal", "lateral_drop_gamer_to_guest", "lateral_drop_employee_to_servers", "lateral_drop_employee_to_humans":
 			families["lateral"] = 1
-		case "endpoint_changes", "new_endpoint", "admin_new_endpoint", "young_peer":
+		case "endpoint_changes", "new_endpoint", "admin_desktop_new_endpoint", "young_peer":
 			families["identity"] = 1
 		case "mirror_drop_server_to_admin", "mirror_drop_server_to_humans":
 			families["isolation_breach"] = 1
@@ -982,9 +982,9 @@ func TestSinglePeerIdentityStaysBelowGrey(t *testing.T) {
 	}
 	identityIDs := make([]string, 0, len(cfg.Families["identity"]))
 	for _, id := range cfg.Families["identity"] {
-		// admin_new_endpoint has its own grey floor and is covered by
-		// TestAdminNewEndpointGreyFloor.
-		if id == "admin_new_endpoint" {
+		// admin_desktop_new_endpoint has its own grey floor and is covered by
+		// TestAdminDesktopNewEndpointGreyFloor.
+		if id == "admin_desktop_new_endpoint" {
 			continue
 		}
 		identityIDs = append(identityIDs, id)
@@ -1060,7 +1060,7 @@ func TestSinglePeerIdentityStaysBelowGrey(t *testing.T) {
 	}
 }
 
-func TestAdminNewEndpointGreyFloor(t *testing.T) {
+func TestAdminDesktopNewEndpointGreyFloor(t *testing.T) {
 	cfg, err := DefaultConfig()
 	if err != nil {
 		t.Fatalf("DefaultConfig: %v", err)
@@ -1074,7 +1074,7 @@ func TestAdminNewEndpointGreyFloor(t *testing.T) {
 			Samples:         12,
 		}
 	}
-	adminOn := Signal{ID: "admin_new_endpoint", Value: cfg.Scales["admin_new_endpoint"], BaselineMedian: 0, BaselineWindows: 99}
+	adminOn := Signal{ID: "admin_desktop_new_endpoint", Value: cfg.Scales["admin_desktop_new_endpoint"], BaselineMedian: 0, BaselineWindows: 99}
 	adminOff := adminOn
 	adminOff.Value = 0
 	newEndpoint := Signal{ID: "new_endpoint", Value: cfg.Scales["new_endpoint"], BaselineMedian: 0, BaselineWindows: 99}
