@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -43,6 +44,7 @@ type fakePrometheus struct {
 	rawResponses   map[string]string
 	delayQuery     string
 	delay          time.Duration
+	queries        []string
 }
 
 func (f *fakePrometheus) setQuery(template, window, value string) {
@@ -61,6 +63,12 @@ func (f *fakePrometheus) setSignal(queries *wardbell.QueryConfig, id, field, val
 		template = query.FiresInBaseline
 	}
 	f.setQuery(template, "15m", value)
+}
+
+func (f *fakePrometheus) recordedQueries() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.queries...)
 }
 
 func (f *fakePrometheus) historyQuery(queries *wardbell.QueryConfig) string {
@@ -130,6 +138,7 @@ func newFakePrometheus(t *testing.T) (*httptest.Server, *fakePrometheus, *wardbe
 			fake.mu.Lock()
 			defer fake.mu.Unlock()
 			query := r.URL.Query().Get("query")
+			fake.queries = append(fake.queries, query)
 			points, ok := fake.rangeResponses[query]
 			if !ok {
 				http.NotFound(w, r)
@@ -145,6 +154,7 @@ func newFakePrometheus(t *testing.T) (*httptest.Server, *fakePrometheus, *wardbe
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
 		query := r.URL.Query().Get("query")
+		fake.queries = append(fake.queries, query)
 		if fake.delayQuery != "" && query == fake.delayQuery {
 			time.Sleep(fake.delay)
 		}
@@ -193,9 +203,10 @@ type postedAlert struct {
 }
 
 type fakeAlertmanager struct {
-	mu     sync.Mutex
-	alerts []postedAlert
-	fail   bool
+	mu       sync.Mutex
+	alerts   []postedAlert
+	fail     bool
+	failNext int
 }
 
 func newFakeAlertmanager(t *testing.T) (*httptest.Server, *fakeAlertmanager) {
@@ -209,6 +220,11 @@ func newFakeAlertmanager(t *testing.T) (*httptest.Server, *fakeAlertmanager) {
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
 		if fake.fail {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if fake.failNext > 0 {
+			fake.failNext--
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
@@ -250,6 +266,12 @@ func (f *fakeAlertmanager) setFail(value bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fail = value
+}
+
+func (f *fakeAlertmanager) failNextPosts(count int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failNext = count
 }
 
 type staticVerifier struct {
@@ -559,6 +581,53 @@ func TestDedupAndResolve(t *testing.T) {
 	again, _ := svc.Tick(context.Background())
 	if !again.Posted {
 		t.Fatalf("tick after resolve = %+v, want posted", again)
+	}
+}
+
+func TestAlertFamilyLabelFollowsDecisiveFamily(t *testing.T) {
+	tests := []struct {
+		name      string
+		signals   map[string]string
+		wantTop   string
+		wantLabel string
+		wantBand  string
+		wantFloor bool
+	}{
+		{
+			name:      "lateral floor overrides the higher identity score",
+			signals:   map[string]string{"lateral_drop_guest_to_all": "10", "endpoint_changes": "2", "young_peer": "1"},
+			wantTop:   "identity",
+			wantLabel: "lateral",
+			wantBand:  wardbell.BandGrey,
+			wantFloor: true,
+		},
+		{
+			name:      "no floor uses the top identity family",
+			signals:   map[string]string{"endpoint_changes": "2", "young_peer": "1", "rx_spike": "1048576"},
+			wantTop:   "identity",
+			wantLabel: "identity",
+			wantBand:  wardbell.BandGrey,
+			wantFloor: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, prom, am, queries, _ := newFixtures(t)
+			for signal, value := range tc.signals {
+				prom.setSignal(queries, signal, "value", value)
+			}
+			decision, err := svc.Tick(context.Background())
+			if err != nil {
+				t.Fatalf("Tick: %v", err)
+			}
+			if decision.Band != tc.wantBand || decision.FloorApplied != tc.wantFloor || decision.TopFamily != tc.wantTop {
+				t.Fatalf("decision = band %q floor %t top %q, want %q %t %q", decision.Band, decision.FloorApplied, decision.TopFamily, tc.wantBand, tc.wantFloor, tc.wantTop)
+			}
+			alert := am.last(t)
+			if alert.Labels["family"] != tc.wantLabel {
+				t.Fatalf("family label = %q, want %q", alert.Labels["family"], tc.wantLabel)
+			}
+		})
 	}
 }
 
@@ -1372,4 +1441,194 @@ func TestOnceIncludesContributingSignals(t *testing.T) {
 			t.Fatalf("signal = %+v, want raw idf 0 and idf_norm floor 1", signal)
 		}
 	})
+}
+
+func TestAlertKeyChangeResolvesPrevious(t *testing.T) {
+	t.Run("key change resolves the old labels then posts the new alert", func(t *testing.T) {
+		svc, prom, am, queries, clock := newFixtures(t)
+		prom.setSignal(queries, "lateral_drop_guest_to_all", "value", "10")
+		first, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("first Tick: %v", err)
+		}
+		if !first.Posted || first.Band != wardbell.BandGrey || first.Resolved {
+			t.Fatalf("first decision = %+v, want posted grey without resolve", first)
+		}
+		firstAlert := am.last(t)
+		if firstAlert.Labels["band"] != wardbell.BandGrey || firstAlert.Labels["family"] != "lateral" {
+			t.Fatalf("first alert labels = %v, want grey lateral", firstAlert.Labels)
+		}
+
+		clock.Advance(5 * time.Minute)
+		prom.setSignal(queries, "lateral_drop_guest_to_all", "value", "0")
+		prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+		second, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("second Tick: %v", err)
+		}
+		if second.Band != wardbell.BandSendDirect || !second.Posted || second.Deduplicated || !second.Resolved || second.PostFailure {
+			t.Fatalf("second decision = %+v, want posted send_direct with a successful resolve", second)
+		}
+		now := clock.Now()
+		alerts := am.all()
+		if len(alerts) != 3 {
+			t.Fatalf("alerts = %d, want 3 (first firing, resolve, new firing)", len(alerts))
+		}
+		resolved, next := alerts[1], alerts[2]
+		if resolved.EndsAt != now.UTC().Format(time.RFC3339) {
+			t.Fatalf("resolved endsAt = %q, want now %q", resolved.EndsAt, now.UTC().Format(time.RFC3339))
+		}
+		if !reflect.DeepEqual(resolved.Labels, firstAlert.Labels) {
+			t.Fatalf("resolved labels = %v, want stored old labels %v", resolved.Labels, firstAlert.Labels)
+		}
+		if !reflect.DeepEqual(resolved.Annotations, firstAlert.Annotations) {
+			t.Fatalf("resolved annotations = %v, want stored old annotations %v", resolved.Annotations, firstAlert.Annotations)
+		}
+		if next.EndsAt != now.Add(PlaceholderFiringTTL).UTC().Format(time.RFC3339) {
+			t.Fatalf("new alert endsAt = %q, want %q", next.EndsAt, now.Add(PlaceholderFiringTTL).UTC().Format(time.RFC3339))
+		}
+		if next.Labels["band"] != wardbell.BandSendDirect || next.Labels["family"] != "isolation_breach" || next.Labels["severity"] != "critical" {
+			t.Fatalf("new alert labels = %v, want critical send_direct isolation_breach", next.Labels)
+		}
+	})
+
+	t.Run("same key within the dedup window posts once", func(t *testing.T) {
+		svc, prom, am, queries, clock := newFixtures(t)
+		prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+		first, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("first Tick: %v", err)
+		}
+		if !first.Posted {
+			t.Fatalf("first decision = %+v, want posted", first)
+		}
+		clock.Advance(time.Minute)
+		second, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("second Tick: %v", err)
+		}
+		if second.Posted || !second.Deduplicated || second.Resolved {
+			t.Fatalf("second decision = %+v, want deduplicated without resolve", second)
+		}
+		if am.count() != 1 {
+			t.Fatalf("alerts = %d, want 1", am.count())
+		}
+	})
+
+	t.Run("a failed resolve does not block the new alert", func(t *testing.T) {
+		svc, prom, am, queries, clock := newFixtures(t)
+		prom.setSignal(queries, "lateral_drop_guest_to_all", "value", "10")
+		if _, err := svc.Tick(context.Background()); err != nil {
+			t.Fatalf("first Tick: %v", err)
+		}
+		clock.Advance(5 * time.Minute)
+		prom.setSignal(queries, "lateral_drop_guest_to_all", "value", "0")
+		prom.setSignal(queries, "mirror_drop_server_to_admin", "value", "5")
+		am.failNextPosts(1)
+		second, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("second Tick: %v", err)
+		}
+		if !second.Posted || !second.PostFailure || second.Resolved || second.Deduplicated {
+			t.Fatalf("second decision = %+v, want posted new alert with failed resolve", second)
+		}
+		alerts := am.all()
+		if len(alerts) != 2 {
+			t.Fatalf("alerts = %d, want 2 (first firing and new firing; failed resolve not stored)", len(alerts))
+		}
+		next := alerts[1]
+		if next.Labels["band"] != wardbell.BandSendDirect || next.Labels["family"] != "isolation_breach" {
+			t.Fatalf("new alert labels = %v, want send_direct isolation_breach", next.Labels)
+		}
+		clock.Advance(time.Minute)
+		third, err := svc.Tick(context.Background())
+		if err != nil {
+			t.Fatalf("third Tick: %v", err)
+		}
+		if third.Posted || !third.Deduplicated {
+			t.Fatalf("third decision = %+v, want the new alert deduplicated", third)
+		}
+		if am.count() != 2 {
+			t.Fatalf("alerts after retry = %d, want 2", am.count())
+		}
+	})
+}
+
+func TestAlertFamiliesAnnotationSkipsZeroScores(t *testing.T) {
+	tests := []struct {
+		name     string
+		families []wardbell.FamilyScore
+		want     string
+	}{
+		{
+			name: "zero-score families are absent",
+			families: []wardbell.FamilyScore{
+				{ID: "identity", X: 2, Score: 12.5},
+				{ID: "data_movement", X: 1, Score: 4.5},
+				{ID: "isolation_breach", X: 0, Score: 0},
+				{ID: "lateral", X: 0, Score: 0},
+			},
+			want: "identity=12.50,data_movement=4.50",
+		},
+		{
+			name: "all-zero families render none",
+			families: []wardbell.FamilyScore{
+				{ID: "identity", X: 0, Score: 0},
+				{ID: "host_stress", X: 0, Score: 0},
+			},
+			want: "none",
+		},
+		{
+			name: "positive families keep the top three cap",
+			families: []wardbell.FamilyScore{
+				{ID: "host_stress", X: 1, Score: 5},
+				{ID: "data_movement", X: 1, Score: 4},
+				{ID: "identity", X: 1, Score: 3},
+				{ID: "lateral", X: 1, Score: 2},
+				{ID: "isolation_breach", X: 1, Score: 0},
+			},
+			want: "host_stress=5.00,data_movement=4.00,identity=3.00",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			window := wardbell.Window{
+				Minutes:         5,
+				DurationSeconds: 60,
+				Samples:         1,
+				PeersInvolved:   map[string]int{"identity": 6},
+			}
+			output := wardbell.Output{Band: wardbell.BandGrey, Families: tc.families}
+			_, annotations := normalAlert(window, output)
+			if annotations["families"] != tc.want {
+				t.Fatalf("families annotation = %q, want %q", annotations["families"], tc.want)
+			}
+		})
+	}
+}
+
+func TestAlertSummaryPeersMatchContributingFamilies(t *testing.T) {
+	window := wardbell.Window{
+		Minutes:         5,
+		DurationSeconds: 60,
+		Samples:         1,
+		PeersInvolved:   map[string]int{"identity": 6, "host_stress": 12},
+	}
+	output := wardbell.Output{
+		Band: wardbell.BandGrey,
+		Families: []wardbell.FamilyScore{
+			{ID: "identity", X: 1, Score: 9.09},
+			{ID: "host_stress", X: 0, Score: 0},
+		},
+	}
+	_, annotations := normalAlert(window, output)
+	if annotations["peers"] != "p1,p2,p3,p4,p5,p6" {
+		t.Fatalf("peers annotation = %q, want p1..p6", annotations["peers"])
+	}
+	if !strings.Contains(annotations["summary"], " peers=6 ") {
+		t.Fatalf("summary = %q, want peers=6", annotations["summary"])
+	}
+	if strings.Contains(annotations["summary"], "peers=12") {
+		t.Fatalf("summary = %q, must not count the zero host_stress family", annotations["summary"])
+	}
 }

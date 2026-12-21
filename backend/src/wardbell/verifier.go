@@ -174,8 +174,11 @@ func (in VerifierInput) Summary() string {
 // so alert annotations and the verifier input share one template.
 func SummaryFromScore(window Window, output Output) string {
 	peers := 0
-	for _, count := range window.PeersInvolved {
-		if count > peers {
+	for _, family := range output.Families {
+		if family.X <= 0 {
+			continue
+		}
+		if count := window.PeersInvolved[family.ID]; count > peers {
 			peers = count
 		}
 	}

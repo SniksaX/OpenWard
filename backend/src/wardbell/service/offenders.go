@@ -29,8 +29,9 @@ const (
 	// maxOffendersRunes is the annotation cap in characters.
 	maxOffendersRunes = 300
 	// PlaceholderOffenderMinFamilyScore is the placeholder minimum family
-	// score for an identity or data_movement offender lookup. The family that
-	// owns the applied floor is always eligible, even below this score.
+	// score for an identity or data_movement offender lookup when no floor
+	// applies. When a floor applies, only the family that owns the floor is
+	// eligible, regardless of its score.
 	PlaceholderOffenderMinFamilyScore = 1.0
 )
 
@@ -67,8 +68,8 @@ func (s *Service) offenderAnnotation(ctx context.Context, output wardbell.Output
 	active := make(map[string]bool, len(output.Families))
 	for _, family := range output.Families {
 		eligible := family.Score >= PlaceholderOffenderMinFamilyScore
-		if output.FloorApplied && output.FloorFamily == family.ID {
-			eligible = true
+		if output.FloorApplied {
+			eligible = output.FloorFamily == family.ID
 		}
 		if eligible {
 			active[family.ID] = true

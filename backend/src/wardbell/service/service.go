@@ -456,10 +456,11 @@ func (s *Service) Tick(ctx context.Context) (Decision, error) {
 		return decision, nil
 	}
 
-	key := decision.Band + "|" + decision.TopFamily
-	posted, deduplicated, postFailure := s.postNormalAlert(ctx, now, key, ev.window, ev.output)
+	key := decision.Band + "|" + decisiveFamily(ev.output)
+	posted, deduplicated, resolved, postFailure := s.postNormalAlert(ctx, now, key, ev.window, ev.output)
 	decision.Posted = posted
 	decision.Deduplicated = deduplicated
+	decision.Resolved = resolved
 	decision.PostFailure = postFailure
 	if posted || deduplicated {
 		s.state.ignoreStreak = 0
@@ -595,31 +596,31 @@ func (s *Service) resetServeConfidence() {
 }
 
 // applyContributingWindowStats replaces the global duration and samples with
-// the real values from the contributing families, for alerts and summaries.
+// the values from the decisive family only: the applied floor family, or the
+// top family when no floor applied. The per-family maps override the window
+// values when present. A decisive family with X <= 0 leaves both at zero.
 func applyContributingWindowStats(window *wardbell.Window, output wardbell.Output) {
-	maxDuration := 0
-	maxSamples := 0
+	fallbackDuration := window.DurationSeconds
+	fallbackSamples := window.Samples
+	window.DurationSeconds = 0
+	window.Samples = 0
+	decisive := decisiveFamily(output)
 	for _, family := range output.Families {
-		if family.X <= 0 {
+		if family.ID != decisive || family.X <= 0 {
 			continue
 		}
-		duration := window.DurationSeconds
+		duration := fallbackDuration
 		if value, ok := window.FamilyDurationSeconds[family.ID]; ok {
 			duration = value
 		}
-		samples := window.Samples
+		samples := fallbackSamples
 		if value, ok := window.FamilySamples[family.ID]; ok {
 			samples = value
 		}
-		if duration > maxDuration {
-			maxDuration = duration
-		}
-		if samples > maxSamples {
-			maxSamples = samples
-		}
+		window.DurationSeconds = duration
+		window.Samples = samples
+		return
 	}
-	window.DurationSeconds = maxDuration
-	window.Samples = maxSamples
 }
 
 type rangePoint struct {
@@ -1072,19 +1073,32 @@ func (s *Service) postOrDedup(ctx context.Context, now time.Time, key string, la
 	return s.postOrDedupSlot(ctx, now, key, labels, annotations, &s.state.active)
 }
 
-// postNormalAlert posts a normal scoring alert. The best-effort offender
-// lookup runs only when the alert is actually going to be posted, never for
-// self-failure, history-failure or resolved alerts. An offender lookup error
-// leaves the annotations unchanged and the alert is still posted.
-func (s *Service) postNormalAlert(ctx context.Context, now time.Time, key string, window wardbell.Window, output wardbell.Output) (posted, deduplicated, postFailure bool) {
+// postNormalAlert posts a normal scoring alert. When the active alert has a
+// different key, it first resolves that previous alert with its stored labels
+// and annotations and endsAt = now. A failed resolve is reported but does not
+// block the new alert. The best-effort offender lookup runs only when the new
+// alert is actually going to be posted, never for self-failure or
+// history-failure alerts. An offender lookup error leaves the annotations
+// unchanged and the alert is still posted.
+func (s *Service) postNormalAlert(ctx context.Context, now time.Time, key string, window wardbell.Window, output wardbell.Output) (posted, deduplicated, resolved, postFailure bool) {
 	if dedupAlert(s.state.active, now, key) {
-		return false, true, false
+		return false, true, false, false
+	}
+	if s.state.active != nil && s.state.active.key != key {
+		endsAt := now
+		if err := s.postAlert(ctx, s.state.active.labels, s.state.active.annotations, &endsAt); err != nil {
+			postFailure = true
+		} else {
+			resolved = true
+			s.state.active = nil
+		}
 	}
 	labels, annotations := normalAlert(window, output)
 	if offenders := s.offenderAnnotation(ctx, output); offenders != "" {
 		annotations["offenders"] = offenders
 	}
-	return s.postOrDedupSlot(ctx, now, key, labels, annotations, &s.state.active)
+	posted, deduplicated, newPostFailure := s.postOrDedupSlot(ctx, now, key, labels, annotations, &s.state.active)
+	return posted, deduplicated, resolved, postFailure || newPostFailure
 }
 
 func dedupAlert(slot *activeAlert, now time.Time, key string) bool {
@@ -1211,6 +1225,13 @@ func traceSignals(window wardbell.Window, output wardbell.Output) []DecisionSign
 	return signals
 }
 
+func decisiveFamily(output wardbell.Output) string {
+	if output.FloorApplied && output.FloorFamily != "" {
+		return output.FloorFamily
+	}
+	return topFamily(output)
+}
+
 func topFamily(output wardbell.Output) string {
 	best := ""
 	bestScore := -1.0
@@ -1224,7 +1245,12 @@ func topFamily(output wardbell.Output) string {
 }
 
 func topFamilyScores(output wardbell.Output, limit int) string {
-	families := append([]wardbell.FamilyScore(nil), output.Families...)
+	families := make([]wardbell.FamilyScore, 0, len(output.Families))
+	for _, family := range output.Families {
+		if family.Score > 0 {
+			families = append(families, family)
+		}
+	}
 	sort.SliceStable(families, func(i, j int) bool { return families[i].Score > families[j].Score })
 	if len(families) > limit {
 		families = families[:limit]
@@ -1232,6 +1258,9 @@ func topFamilyScores(output wardbell.Output, limit int) string {
 	parts := make([]string, 0, len(families))
 	for _, family := range families {
 		parts = append(parts, fmt.Sprintf("%s=%.2f", family.ID, family.Score))
+	}
+	if len(parts) == 0 {
+		return "none"
 	}
 	return strings.Join(parts, ",")
 }
@@ -1266,7 +1295,7 @@ func normalAlert(window wardbell.Window, output wardbell.Output) (map[string]str
 	labels := map[string]string{
 		"alertname": "Wardbell",
 		"severity":  severityFor(output.Band),
-		"family":    topFamily(output),
+		"family":    decisiveFamily(output),
 		"band":      output.Band,
 	}
 	annotations := map[string]string{
