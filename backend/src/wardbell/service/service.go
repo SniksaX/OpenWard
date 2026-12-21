@@ -1245,7 +1245,12 @@ func topFamily(output wardbell.Output) string {
 }
 
 func topFamilyScores(output wardbell.Output, limit int) string {
-	families := append([]wardbell.FamilyScore(nil), output.Families...)
+	families := make([]wardbell.FamilyScore, 0, len(output.Families))
+	for _, family := range output.Families {
+		if family.Score > 0 {
+			families = append(families, family)
+		}
+	}
 	sort.SliceStable(families, func(i, j int) bool { return families[i].Score > families[j].Score })
 	if len(families) > limit {
 		families = families[:limit]
@@ -1253,6 +1258,9 @@ func topFamilyScores(output wardbell.Output, limit int) string {
 	parts := make([]string, 0, len(families))
 	for _, family := range families {
 		parts = append(parts, fmt.Sprintf("%s=%.2f", family.ID, family.Score))
+	}
+	if len(parts) == 0 {
+		return "none"
 	}
 	return strings.Join(parts, ",")
 }

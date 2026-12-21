@@ -1553,3 +1553,82 @@ func TestAlertKeyChangeResolvesPrevious(t *testing.T) {
 		}
 	})
 }
+
+func TestAlertFamiliesAnnotationSkipsZeroScores(t *testing.T) {
+	tests := []struct {
+		name     string
+		families []wardbell.FamilyScore
+		want     string
+	}{
+		{
+			name: "zero-score families are absent",
+			families: []wardbell.FamilyScore{
+				{ID: "identity", X: 2, Score: 12.5},
+				{ID: "data_movement", X: 1, Score: 4.5},
+				{ID: "isolation_breach", X: 0, Score: 0},
+				{ID: "lateral", X: 0, Score: 0},
+			},
+			want: "identity=12.50,data_movement=4.50",
+		},
+		{
+			name: "all-zero families render none",
+			families: []wardbell.FamilyScore{
+				{ID: "identity", X: 0, Score: 0},
+				{ID: "host_stress", X: 0, Score: 0},
+			},
+			want: "none",
+		},
+		{
+			name: "positive families keep the top three cap",
+			families: []wardbell.FamilyScore{
+				{ID: "host_stress", X: 1, Score: 5},
+				{ID: "data_movement", X: 1, Score: 4},
+				{ID: "identity", X: 1, Score: 3},
+				{ID: "lateral", X: 1, Score: 2},
+				{ID: "isolation_breach", X: 1, Score: 0},
+			},
+			want: "host_stress=5.00,data_movement=4.00,identity=3.00",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			window := wardbell.Window{
+				Minutes:         5,
+				DurationSeconds: 60,
+				Samples:         1,
+				PeersInvolved:   map[string]int{"identity": 6},
+			}
+			output := wardbell.Output{Band: wardbell.BandGrey, Families: tc.families}
+			_, annotations := normalAlert(window, output)
+			if annotations["families"] != tc.want {
+				t.Fatalf("families annotation = %q, want %q", annotations["families"], tc.want)
+			}
+		})
+	}
+}
+
+func TestAlertSummaryPeersMatchContributingFamilies(t *testing.T) {
+	window := wardbell.Window{
+		Minutes:         5,
+		DurationSeconds: 60,
+		Samples:         1,
+		PeersInvolved:   map[string]int{"identity": 6, "host_stress": 12},
+	}
+	output := wardbell.Output{
+		Band: wardbell.BandGrey,
+		Families: []wardbell.FamilyScore{
+			{ID: "identity", X: 1, Score: 9.09},
+			{ID: "host_stress", X: 0, Score: 0},
+		},
+	}
+	_, annotations := normalAlert(window, output)
+	if annotations["peers"] != "p1,p2,p3,p4,p5,p6" {
+		t.Fatalf("peers annotation = %q, want p1..p6", annotations["peers"])
+	}
+	if !strings.Contains(annotations["summary"], " peers=6 ") {
+		t.Fatalf("summary = %q, want peers=6", annotations["summary"])
+	}
+	if strings.Contains(annotations["summary"], "peers=12") {
+		t.Fatalf("summary = %q, must not count the zero host_stress family", annotations["summary"])
+	}
+}

@@ -208,3 +208,50 @@ func TestDecidePackageHelperNeverSuppresses(t *testing.T) {
 		t.Fatalf("top-level Decide(error) = %+v", got)
 	}
 }
+
+func TestSummaryFromScorePeerCountUsesContributingFamilies(t *testing.T) {
+	tests := []struct {
+		name           string
+		peersInvolved  map[string]int
+		families       []FamilyScore
+		wantPeersToken string
+	}{
+		{
+			name:          "zero families are ignored",
+			peersInvolved: map[string]int{"identity": 6, "data_movement": 4, "host_stress": 12},
+			families: []FamilyScore{
+				{ID: "identity", X: 1, Score: 9.09},
+				{ID: "data_movement", X: 1, Score: 4.55},
+				{ID: "host_stress", X: 0, Score: 0},
+			},
+			wantPeersToken: " peers=6 ",
+		},
+		{
+			name:          "all-zero output counts no peers",
+			peersInvolved: map[string]int{"host_stress": 12},
+			families: []FamilyScore{
+				{ID: "host_stress", X: 0, Score: 0},
+			},
+			wantPeersToken: " peers=0 ",
+		},
+		{
+			name:          "only contributing family peers count",
+			peersInvolved: map[string]int{"identity": 2, "host_stress": 12},
+			families: []FamilyScore{
+				{ID: "identity", X: 2, Score: 12.5},
+				{ID: "host_stress", X: 1, Score: 2.27},
+			},
+			wantPeersToken: " peers=12 ",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			window := Window{Minutes: 5, DurationSeconds: 60, Samples: 1, PeersInvolved: tc.peersInvolved}
+			output := Output{Band: BandGrey, Families: tc.families}
+			summary := SummaryFromScore(window, output)
+			if !strings.Contains(summary, tc.wantPeersToken) {
+				t.Fatalf("summary = %q, want %q", summary, tc.wantPeersToken)
+			}
+		})
+	}
+}
