@@ -209,8 +209,10 @@ resets after a zero tick. The stateless `once` command reconstructs the run and
 the number of data points from Prometheus range history; when that history is
 unavailable it uses the window fallback values, computes what it can and sets
 `confidence_partial` in the output and decision. Alert annotations carry the
-real `duration_seconds` and `samples`, list only peer refs from contributing
-families, and add `confidence_partial=true` when the history was partial. The
+real `duration_seconds` and `samples` from the decisive family (the applied
+floor family, otherwise the top-score family), list only peer refs from
+contributing families, and add `confidence_partial=true` when the history was
+partial. The
 confidence constants (300 s, 4, 12, 3 and weights 0.3/0.2/0.2/0.3) are
 placeholders; calibrate them from recorded traces in v0.9.0.
 
@@ -243,18 +245,26 @@ for `identity` and `data_movement`. It is generated only when posting a normal
 `offenders` key in `queries.json` and use the same strict placeholder validation
 as the signal queries.
 
+The `family` label and the dedup key use the decisive family: the family that
+owns the applied floor when a floor applies, otherwise the top-score family.
+`duration_seconds` and `samples` come from that same family's current run and
+data-point count; a decisive family with no contribution gives zero. The
+`families` annotation lists only families with a positive score, up to the
+placeholder top-three cap, and is `none` when every family scores zero.
+
 | Family | Offender source | Fields shown |
 | :--- | :--- | :--- |
 | `identity` | Peers with `increase(openward_peer_endpoint_changes_total[window]) > 0`, `increase(openward_peer_endpoint_new_ip_total[window]) > 0`, or age below 1 hour, sorted by descending value; the current endpoint comes from `openward_peer_endpoint_info`. | peer, zone, device type, current endpoint |
 | `data_movement` | Top peers by receive plus transmit rate, sorted by descending value. | peer, zone, device type |
 
 `isolation_breach`, `lateral`, `availability` and `host_stress` have no per-peer
-attribution and emit no offenders. Only families that count in the decision are
-queried: the family that owns the applied floor, or a family whose score is at
-least the placeholder `PlaceholderOffenderMinFamilyScore` (1.0). A family below
-that score that does not own the floor adds no peers to the mail. Only peers
-with a value above 0 are eligible; a zero-value peer never fills a top-three
-slot, and a family with no positive peer is omitted from the annotation. The
+attribution and emit no offenders. When a floor applies, only the family that
+owns the floor is eligible for the offender lookup. Without a floor, only
+families whose score is at least the placeholder
+`PlaceholderOffenderMinFamilyScore` (1.0) are eligible. A family that is not
+eligible adds no peers to the mail. Only peers with a value above 0 are
+eligible; a zero-value peer never fills a top-three slot, and a family with no
+positive peer is omitted from the annotation. The
 annotation is capped at three peers per family and 300 characters total; line
 breaks and control characters are removed. A query error or timeout is ignored:
 the alert is still posted without `offenders`. Self-failure and history-failure
@@ -274,6 +284,13 @@ Every firing alert, including self-failure and history-failure, is posted with
 `endsAt = now + PlaceholderFiringTTL` (placeholder: the 10 minute dedup window
 plus the 5 minute Alertmanager `resolve_timeout`), while explicit resolves still
 use `endsAt = now`.
+
+The dedup key is `band|family`, with `family` being the decisive family. When a
+normal alert key differs from the active normal alert key, Wardbell first posts
+a resolve for the previous alert using its stored labels and annotations with
+`endsAt = now`, then posts the new firing alert. A failed resolve sets
+`post_failure` but does not block the new alert. A same-key tick keeps the
+existing dedup and 10 minute refresh behavior; mode off posts nothing.
 
 ### Decision log fields
 
