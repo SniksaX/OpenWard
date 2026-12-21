@@ -595,31 +595,31 @@ func (s *Service) resetServeConfidence() {
 }
 
 // applyContributingWindowStats replaces the global duration and samples with
-// the real values from the contributing families, for alerts and summaries.
+// the values from the decisive family only: the applied floor family, or the
+// top family when no floor applied. The per-family maps override the window
+// values when present. A decisive family with X <= 0 leaves both at zero.
 func applyContributingWindowStats(window *wardbell.Window, output wardbell.Output) {
-	maxDuration := 0
-	maxSamples := 0
+	fallbackDuration := window.DurationSeconds
+	fallbackSamples := window.Samples
+	window.DurationSeconds = 0
+	window.Samples = 0
+	decisive := decisiveFamily(output)
 	for _, family := range output.Families {
-		if family.X <= 0 {
+		if family.ID != decisive || family.X <= 0 {
 			continue
 		}
-		duration := window.DurationSeconds
+		duration := fallbackDuration
 		if value, ok := window.FamilyDurationSeconds[family.ID]; ok {
 			duration = value
 		}
-		samples := window.Samples
+		samples := fallbackSamples
 		if value, ok := window.FamilySamples[family.ID]; ok {
 			samples = value
 		}
-		if duration > maxDuration {
-			maxDuration = duration
-		}
-		if samples > maxSamples {
-			maxSamples = samples
-		}
+		window.DurationSeconds = duration
+		window.Samples = samples
+		return
 	}
-	window.DurationSeconds = maxDuration
-	window.Samples = maxSamples
 }
 
 type rangePoint struct {
@@ -1209,6 +1209,13 @@ func traceSignals(window wardbell.Window, output wardbell.Output) []DecisionSign
 		}
 	}
 	return signals
+}
+
+func decisiveFamily(output wardbell.Output) string {
+	if output.FloorApplied && output.FloorFamily != "" {
+		return output.FloorFamily
+	}
+	return topFamily(output)
 }
 
 func topFamily(output wardbell.Output) string {

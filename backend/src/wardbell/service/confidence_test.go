@@ -147,3 +147,163 @@ func TestOnceWithHistoryComputesRunAndSamples(t *testing.T) {
 		t.Fatalf("confidence = %v, want %v", decision.Confidence, want)
 	}
 }
+
+func TestAlertDurationAndSamplesUseDecisiveFamily(t *testing.T) {
+	tests := []struct {
+		name         string
+		runs         map[string]int
+		signals      map[string]string
+		wantBand     string
+		wantFloor    bool
+		wantTop      string
+		wantLabel    string
+		wantDuration string
+		wantSamples  string
+	}{
+		{
+			name:         "lateral floor ignores the longer host_stress run",
+			runs:         map[string]int{"lateral": 3, "host_stress": 999},
+			signals:      map[string]string{"lateral_drop_guest_to_all": "10", "load_high": "4"},
+			wantBand:     wardbell.BandGrey,
+			wantFloor:    true,
+			wantTop:      "lateral",
+			wantLabel:    "lateral",
+			wantDuration: "240",
+			wantSamples:  "1",
+		},
+		{
+			name:         "no floor uses the identity top family run",
+			runs:         map[string]int{"identity": 3, "host_stress": 999},
+			signals:      map[string]string{"endpoint_changes": "2", "young_peer": "1", "rx_spike": "1048576", "load_high": "4"},
+			wantBand:     wardbell.BandGrey,
+			wantFloor:    false,
+			wantTop:      "identity",
+			wantLabel:    "identity",
+			wantDuration: "240",
+			wantSamples:  "1",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, prom, am, queries, _ := newFixtures(t)
+			for family, run := range tc.runs {
+				svc.familyRuns[family] = run
+			}
+			for signal, value := range tc.signals {
+				prom.setSignal(queries, signal, "value", value)
+			}
+			decision, err := svc.Tick(context.Background())
+			if err != nil {
+				t.Fatalf("Tick: %v", err)
+			}
+			if decision.Band != tc.wantBand || decision.FloorApplied != tc.wantFloor || decision.TopFamily != tc.wantTop {
+				t.Fatalf("decision = band %q score %v floor %t floor_family %q top %q families %+v, want %q %t %q", decision.Band, decision.Score, decision.FloorApplied, decision.FloorFamily, decision.TopFamily, decision.Families, tc.wantBand, tc.wantFloor, tc.wantTop)
+			}
+			if decision.DurationSeconds != 240 || decision.Samples != 1 {
+				t.Fatalf("decision duration=%d samples=%d, want 240 and 1", decision.DurationSeconds, decision.Samples)
+			}
+			alert := am.last(t)
+			if alert.Annotations["duration_seconds"] != tc.wantDuration {
+				t.Fatalf("duration_seconds = %q, want %q", alert.Annotations["duration_seconds"], tc.wantDuration)
+			}
+			if alert.Annotations["samples"] != tc.wantSamples {
+				t.Fatalf("samples = %q, want %q", alert.Annotations["samples"], tc.wantSamples)
+			}
+			if alert.Labels["family"] != tc.wantLabel {
+				t.Fatalf("family label = %q, want %q", alert.Labels["family"], tc.wantLabel)
+			}
+		})
+	}
+}
+
+func TestApplyContributingWindowStatsFallback(t *testing.T) {
+	tests := []struct {
+		name         string
+		output       wardbell.Output
+		window       wardbell.Window
+		wantDuration int
+		wantSamples  int
+	}{
+		{
+			name: "lateral floor uses only the lateral maps",
+			output: wardbell.Output{
+				FloorApplied: true,
+				FloorFamily:  "lateral",
+				Families: []wardbell.FamilyScore{
+					{ID: "identity", X: 1, Score: 9.09},
+					{ID: "lateral", X: 1, Score: 9.09},
+					{ID: "host_stress", X: 1, Score: 2.27},
+				},
+			},
+			window: wardbell.Window{
+				DurationSeconds:       900,
+				Samples:               15,
+				FamilyDurationSeconds: map[string]int{"identity": 120, "lateral": 240, "host_stress": 60000},
+				FamilySamples:         map[string]int{"identity": 2, "lateral": 4, "host_stress": 16},
+			},
+			wantDuration: 240,
+			wantSamples:  4,
+		},
+		{
+			name: "no floor uses the top identity family maps",
+			output: wardbell.Output{
+				Families: []wardbell.FamilyScore{
+					{ID: "identity", X: 1, Score: 12.50},
+					{ID: "host_stress", X: 1, Score: 2.27},
+				},
+			},
+			window: wardbell.Window{
+				DurationSeconds:       900,
+				Samples:               15,
+				FamilyDurationSeconds: map[string]int{"identity": 180, "host_stress": 60000},
+				FamilySamples:         map[string]int{"identity": 3, "host_stress": 16},
+			},
+			wantDuration: 180,
+			wantSamples:  3,
+		},
+		{
+			name: "missing decisive map entries fall back to the window",
+			output: wardbell.Output{
+				FloorApplied: true,
+				FloorFamily:  "lateral",
+				Families: []wardbell.FamilyScore{
+					{ID: "lateral", X: 1, Score: 9.09},
+					{ID: "host_stress", X: 1, Score: 2.27},
+				},
+			},
+			window: wardbell.Window{
+				DurationSeconds:       900,
+				Samples:               15,
+				FamilyDurationSeconds: map[string]int{"host_stress": 60000},
+				FamilySamples:         map[string]int{"host_stress": 16},
+			},
+			wantDuration: 900,
+			wantSamples:  15,
+		},
+		{
+			name: "decisive family with x zero keeps zero",
+			output: wardbell.Output{
+				Families: []wardbell.FamilyScore{
+					{ID: "identity", X: 0, Score: 0},
+					{ID: "host_stress", X: 0, Score: 0},
+				},
+			},
+			window: wardbell.Window{
+				DurationSeconds:       900,
+				Samples:               15,
+				FamilyDurationSeconds: map[string]int{"identity": 240, "host_stress": 60000},
+				FamilySamples:         map[string]int{"identity": 4, "host_stress": 16},
+			},
+			wantDuration: 0,
+			wantSamples:  0,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			applyContributingWindowStats(&tc.window, tc.output)
+			if tc.window.DurationSeconds != tc.wantDuration || tc.window.Samples != tc.wantSamples {
+				t.Fatalf("duration=%d samples=%d, want %d and %d", tc.window.DurationSeconds, tc.window.Samples, tc.wantDuration, tc.wantSamples)
+			}
+		})
+	}
+}
