@@ -69,8 +69,10 @@ func endpointVector(peer, zone, deviceType, endpoint string, timestamp float64) 
 
 func TestOffendersAnnotationFormat(t *testing.T) {
 	svc, prom, am, queries, _ := newFixtures(t)
-	activateAdminDesktopGrey(t, prom, queries)
-	// Make data_movement active as well, so both attributed families appear.
+	// No floor: identity scores above the placeholder threshold and
+	// data_movement is active too, so both attributed families are eligible.
+	prom.setSignal(queries, "endpoint_changes", "value", "2")
+	prom.setSignal(queries, "young_peer", "value", "1")
 	prom.setSignal(queries, "rx_spike", "value", "1048576")
 
 	prom.setVector(t, queries.Offenders.IdentityPeers, []fakeVectorSample{
@@ -378,7 +380,8 @@ func TestOffendersOmittedForUnattributedFamilies(t *testing.T) {
 func TestOffendersExcludeZeroValuePeers(t *testing.T) {
 	t.Run("zeros are dropped even when fewer than three positives remain", func(t *testing.T) {
 		svc, prom, am, queries, _ := newFixtures(t)
-		activateAdminDesktopGrey(t, prom, queries)
+		prom.setSignal(queries, "endpoint_changes", "value", "2")
+		prom.setSignal(queries, "young_peer", "value", "1")
 		prom.setSignal(queries, "rx_spike", "value", "1048576")
 		prom.setVector(t, queries.Offenders.IdentityPeers, []fakeVectorSample{
 			peerVector("aaa-zero", "admin", "desktop", "0"),
@@ -416,7 +419,8 @@ func TestOffendersExcludeZeroValuePeers(t *testing.T) {
 
 	t.Run("a family with only zero values is absent", func(t *testing.T) {
 		svc, prom, am, queries, _ := newFixtures(t)
-		activateAdminDesktopGrey(t, prom, queries)
+		prom.setSignal(queries, "endpoint_changes", "value", "2")
+		prom.setSignal(queries, "young_peer", "value", "1")
 		prom.setSignal(queries, "rx_spike", "value", "1048576")
 		prom.setVector(t, queries.Offenders.IdentityPeers, []fakeVectorSample{
 			peerVector("zero-ident", "admin", "desktop", "0"),
@@ -443,7 +447,8 @@ func TestOffendersExcludeZeroValuePeers(t *testing.T) {
 
 	t.Run("all zero values omit the annotation", func(t *testing.T) {
 		svc, prom, am, queries, _ := newFixtures(t)
-		activateAdminDesktopGrey(t, prom, queries)
+		prom.setSignal(queries, "endpoint_changes", "value", "2")
+		prom.setSignal(queries, "young_peer", "value", "1")
 		prom.setSignal(queries, "rx_spike", "value", "1048576")
 		prom.setVector(t, queries.Offenders.IdentityPeers, []fakeVectorSample{
 			peerVector("zero-ident", "admin", "desktop", "0"),
@@ -591,4 +596,119 @@ func TestOffendersOnlyIncludeDecisionFamilies(t *testing.T) {
 			t.Fatalf("offenders annotation = %q, want only identity at data_movement score %v", got, dataScore)
 		}
 	})
+}
+
+func TestOffenderQueriesFollowAppliedFloor(t *testing.T) {
+	tests := []struct {
+		name                string
+		signals             map[string]string
+		wantBand            string
+		wantFloorFamily     string
+		wantLabel           string
+		wantOffenders       string
+		wantOffenderQueries []string
+	}{
+		{
+			name:                "lateral floor with identity at 6.30 queries no offenders",
+			signals:             map[string]string{"lateral_drop_guest_to_all": "10", "endpoint_changes": "1.10365", "rx_spike": "1048576"},
+			wantBand:            wardbell.BandGrey,
+			wantFloorFamily:     "lateral",
+			wantLabel:           "lateral",
+			wantOffenders:       "",
+			wantOffenderQueries: []string{},
+		},
+		{
+			name:                "identity floor queries only identity offenders",
+			signals:             map[string]string{"admin_desktop_new_endpoint": "1", "rx_spike": "1048576"},
+			wantBand:            wardbell.BandGrey,
+			wantFloorFamily:     "identity",
+			wantLabel:           "identity",
+			wantOffenders:       "identity: p1 (admin, desktop, 192.0.2.11:51820)",
+			wantOffenderQueries: []string{"identity_endpoints", "identity_peers"},
+		},
+		{
+			name:                "no floor queries families at the score threshold",
+			signals:             map[string]string{"endpoint_changes": "2", "young_peer": "1", "rx_spike": "1048576"},
+			wantBand:            wardbell.BandGrey,
+			wantFloorFamily:     "",
+			wantLabel:           "identity",
+			wantOffenders:       "identity: p1 (admin, desktop, 192.0.2.11:51820); data_movement: p2 (admin, desktop)",
+			wantOffenderQueries: []string{"identity_endpoints", "identity_peers", "data_movement_peers"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, prom, am, queries, _ := newFixtures(t)
+			for signal, value := range tc.signals {
+				prom.setSignal(queries, signal, "value", value)
+			}
+			prom.setVector(t, queries.Offenders.IdentityPeers, []fakeVectorSample{
+				peerVector("p1", "admin", "desktop", "5"),
+			})
+			prom.setVector(t, queries.Offenders.IdentityEndpoints, []fakeVectorSample{
+				endpointVector("p1", "admin", "desktop", "192.0.2.11:51820", 1700000000),
+			})
+			prom.setVector(t, queries.Offenders.DataMovementPeers, []fakeVectorSample{
+				peerVector("p2", "admin", "desktop", "3"),
+			})
+
+			decision, err := svc.Tick(context.Background())
+			if err != nil {
+				t.Fatalf("Tick: %v", err)
+			}
+			if decision.Band != tc.wantBand || decision.FloorApplied != (tc.wantFloorFamily != "") {
+				t.Fatalf("decision = band %q floor %t, want %q %t", decision.Band, decision.FloorApplied, tc.wantBand, tc.wantFloorFamily != "")
+			}
+			if tc.wantFloorFamily == "lateral" {
+				found := false
+				for _, family := range decision.Families {
+					if family.Name != "identity" {
+						continue
+					}
+					found = true
+					if family.Score < 6.2 || family.Score > 6.4 {
+						t.Fatalf("identity score = %v, want about 6.30", family.Score)
+					}
+				}
+				if !found {
+					t.Fatal("identity family missing from the decision")
+				}
+			}
+
+			alert := am.last(t)
+			if alert.Labels["family"] != tc.wantLabel {
+				t.Fatalf("family label = %q, want %q", alert.Labels["family"], tc.wantLabel)
+			}
+			got, present := alert.Annotations["offenders"]
+			if tc.wantOffenders == "" {
+				if present {
+					t.Fatalf("offenders annotation = %q, want none", got)
+				}
+			} else if !present || got != tc.wantOffenders {
+				t.Fatalf("offenders annotation = %q (present=%t), want %q", got, present, tc.wantOffenders)
+			}
+
+			offenderTemplates := map[string]string{
+				"identity_endpoints":  queries.Offenders.IdentityEndpoints,
+				"identity_peers":      queries.Offenders.IdentityPeers,
+				"data_movement_peers": queries.Offenders.DataMovementPeers,
+			}
+			seen := map[string]bool{}
+			for _, query := range prom.recordedQueries() {
+				for name, template := range offenderTemplates {
+					if query == wardbell.RenderQuery(template, "15m") {
+						seen[name] = true
+					}
+				}
+			}
+			if len(seen) != len(tc.wantOffenderQueries) {
+				t.Fatalf("offender queries = %v, want exactly %v", seen, tc.wantOffenderQueries)
+			}
+			for _, name := range tc.wantOffenderQueries {
+				if !seen[name] {
+					t.Fatalf("offender queries = %v, missing %q", seen, name)
+				}
+			}
+		})
+	}
 }

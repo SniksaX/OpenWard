@@ -456,7 +456,7 @@ func (s *Service) Tick(ctx context.Context) (Decision, error) {
 		return decision, nil
 	}
 
-	key := decision.Band + "|" + decision.TopFamily
+	key := decision.Band + "|" + decisiveFamily(ev.output)
 	posted, deduplicated, postFailure := s.postNormalAlert(ctx, now, key, ev.window, ev.output)
 	decision.Posted = posted
 	decision.Deduplicated = deduplicated
@@ -1273,7 +1273,7 @@ func normalAlert(window wardbell.Window, output wardbell.Output) (map[string]str
 	labels := map[string]string{
 		"alertname": "Wardbell",
 		"severity":  severityFor(output.Band),
-		"family":    topFamily(output),
+		"family":    decisiveFamily(output),
 		"band":      output.Band,
 	}
 	annotations := map[string]string{

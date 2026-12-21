@@ -43,6 +43,7 @@ type fakePrometheus struct {
 	rawResponses   map[string]string
 	delayQuery     string
 	delay          time.Duration
+	queries        []string
 }
 
 func (f *fakePrometheus) setQuery(template, window, value string) {
@@ -61,6 +62,12 @@ func (f *fakePrometheus) setSignal(queries *wardbell.QueryConfig, id, field, val
 		template = query.FiresInBaseline
 	}
 	f.setQuery(template, "15m", value)
+}
+
+func (f *fakePrometheus) recordedQueries() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.queries...)
 }
 
 func (f *fakePrometheus) historyQuery(queries *wardbell.QueryConfig) string {
@@ -130,6 +137,7 @@ func newFakePrometheus(t *testing.T) (*httptest.Server, *fakePrometheus, *wardbe
 			fake.mu.Lock()
 			defer fake.mu.Unlock()
 			query := r.URL.Query().Get("query")
+			fake.queries = append(fake.queries, query)
 			points, ok := fake.rangeResponses[query]
 			if !ok {
 				http.NotFound(w, r)
@@ -145,6 +153,7 @@ func newFakePrometheus(t *testing.T) (*httptest.Server, *fakePrometheus, *wardbe
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
 		query := r.URL.Query().Get("query")
+		fake.queries = append(fake.queries, query)
 		if fake.delayQuery != "" && query == fake.delayQuery {
 			time.Sleep(fake.delay)
 		}
@@ -559,6 +568,53 @@ func TestDedupAndResolve(t *testing.T) {
 	again, _ := svc.Tick(context.Background())
 	if !again.Posted {
 		t.Fatalf("tick after resolve = %+v, want posted", again)
+	}
+}
+
+func TestAlertFamilyLabelFollowsDecisiveFamily(t *testing.T) {
+	tests := []struct {
+		name      string
+		signals   map[string]string
+		wantTop   string
+		wantLabel string
+		wantBand  string
+		wantFloor bool
+	}{
+		{
+			name:      "lateral floor overrides the higher identity score",
+			signals:   map[string]string{"lateral_drop_guest_to_all": "10", "endpoint_changes": "2", "young_peer": "1"},
+			wantTop:   "identity",
+			wantLabel: "lateral",
+			wantBand:  wardbell.BandGrey,
+			wantFloor: true,
+		},
+		{
+			name:      "no floor uses the top identity family",
+			signals:   map[string]string{"endpoint_changes": "2", "young_peer": "1", "rx_spike": "1048576"},
+			wantTop:   "identity",
+			wantLabel: "identity",
+			wantBand:  wardbell.BandGrey,
+			wantFloor: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, prom, am, queries, _ := newFixtures(t)
+			for signal, value := range tc.signals {
+				prom.setSignal(queries, signal, "value", value)
+			}
+			decision, err := svc.Tick(context.Background())
+			if err != nil {
+				t.Fatalf("Tick: %v", err)
+			}
+			if decision.Band != tc.wantBand || decision.FloorApplied != tc.wantFloor || decision.TopFamily != tc.wantTop {
+				t.Fatalf("decision = band %q floor %t top %q, want %q %t %q", decision.Band, decision.FloorApplied, decision.TopFamily, tc.wantBand, tc.wantFloor, tc.wantTop)
+			}
+			alert := am.last(t)
+			if alert.Labels["family"] != tc.wantLabel {
+				t.Fatalf("family label = %q, want %q", alert.Labels["family"], tc.wantLabel)
+			}
+		})
 	}
 }
 
