@@ -18,7 +18,7 @@ CLEANUP_NAMES=()
 
 usage() {
   cat <<USAGE
-usage: $0 up|down|status <lab-admin|lab-guest>...
+usage: $0 up|down|status <lab-admin|lab-guest|lab-gamer|lab-employee|lab-server>...
   up      create the namespace, veth pair, WireGuard interface and peer route
   down    remove the lab namespace, veth pair and its 10.77.<n>.1/24 address
   status  print namespace, veth, state and route status without changing anything

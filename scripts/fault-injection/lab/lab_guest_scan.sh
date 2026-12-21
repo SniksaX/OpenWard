@@ -38,58 +38,27 @@ require_cmd python3
 
 name="lab-guest"
 namespace="$(lab_namespace_for "$name")"
-if ! lab_namespace_exists "$namespace"; then
-  fail "lab-guest namespace $namespace is not up; run sudo $LAB_DIR/netns.sh up lab-guest"
+if ! guest_ip="$(lab_iface_ipv4 "$namespace" wg)"; then
+  fail "lab-guest namespace $namespace is not up or has no WireGuard address; run sudo $LAB_DIR/netns.sh up lab-guest"
 fi
-guest_ip="$(lab_iface_ipv4 "$namespace" wg)" || fail "cannot read the lab-guest WireGuard address in $namespace"
 guest_ip="${guest_ip%%/*}"
 
-if ! rule="$(lab_guest_rule)"; then
-  fail "cannot read the guest_to_all rule from backend/src/firewall/firewall.go"
+if ! target_output="$(lab_rule_targets guest_to_all "$guest_ip")"; then
+  fail "cannot build guest_to_all targets from backend/src/firewall/firewall.go"
 fi
-source_range="$(printf '%s\n' "$rule" | sed -n '1p')"
-destination="$(printf '%s\n' "$rule" | sed -n '2p')"
-if [[ "$destination" != "10.200.200.0/24" ]]; then
-  fail "guest_to_all destination is '$destination', expected 10.200.200.0/24; update the lab scanner"
-fi
-if [[ ! "$source_range" =~ ^10\.200\.200\.([0-9]+)-10\.200\.200\.([0-9]+)$ ]]; then
-  fail "unexpected guest_to_all source range '$source_range'"
-fi
-source_first="${BASH_REMATCH[1]}"
-source_last="${BASH_REMATCH[2]}"
-if [[ ! "$guest_ip" =~ ^10\.200\.200\.([0-9]+)$ ]]; then
-  fail "unexpected lab-guest address '$guest_ip' (expected 10.200.200.200-254)"
-fi
-guest_octet="${BASH_REMATCH[1]}"
-if (( guest_octet < source_first || guest_octet > source_last )); then
-  fail "lab-guest address $guest_ip is outside the guest_to_all source range $source_range"
-fi
-
-# All unicast hosts in 10.200.200.0/24 that the guest_to_all rule drops, except
-# the host itself (10.200.200.1, which is INPUT and never increments the
-# FORWARD drop counter) and the guest's own address.
 targets=()
-for ((octet = 2; octet <= 254; octet++)); do
-  if [[ "$octet" == "$guest_octet" ]]; then
-    continue
-  fi
-  targets+=("10.200.200.$octet")
-done
+while IFS= read -r target; do
+  [[ -n "$target" ]] && targets+=("$target")
+done <<<"$target_output"
+if (( ${#targets[@]} == 0 )); then
+  fail "no guest_to_all targets found"
+fi
 
 lab_confirm_yes "This sends slow guest DROP probes from $guest_ip for ${DURATION}s. Type yes to continue: "
 
 record_start
-info "scanning ${#targets[@]} guest DROP targets for ${DURATION}s (ping + TCP/80, at most 50 packets/s)"
-deadline=$(( $(date -u +%s) + DURATION ))
-while (( $(date -u +%s) < deadline )); do
-  for target in "${targets[@]}"; do
-    lab_as_root ip netns exec "$namespace" ping -c 1 -W 1 "$target" >/dev/null 2>&1 &
-    lab_as_root ip netns exec "$namespace" timeout 1 bash -c "exec 3<>/dev/tcp/$target/80" >/dev/null 2>&1 &
-    # 25 target pairs/s times (1 ping + 1 TCP SYN) keeps the maximum at 50 pps.
-    sleep 0.04
-  done
-done
-wait || true
+info "scanning ${#targets[@]} guest DROP targets for ${DURATION}s in one namespace invocation (ping + TCP/80, at most 50 packets/s)"
+lab_probe_targets "$namespace" "$DURATION" "${targets[@]}"
 record_end
 lab_log_window
 

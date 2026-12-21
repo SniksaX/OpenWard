@@ -168,6 +168,18 @@ if [[ "$*" == *"-n ow-lab-guest -o -4 addr show dev wg"* ]]; then
   printf '6: wg    inet %s/24 scope global wg\n' "${FAKE_GUEST_IP:-10.200.200.200}"
   exit 0
 fi
+if [[ "$*" == *"-n ow-lab-gamer -o -4 addr show dev wg"* ]]; then
+  printf '7: wg    inet %s/24 scope global wg\n' "${FAKE_GAMER_IP:-10.200.200.150}"
+  exit 0
+fi
+if [[ "$*" == *"-n ow-lab-employee -o -4 addr show dev wg"* ]]; then
+  printf '8: wg    inet %s/24 scope global wg\n' "${FAKE_EMPLOYEE_IP:-10.200.200.100}"
+  exit 0
+fi
+if [[ "$*" == *"-n ow-lab-server -o -4 addr show dev wg"* ]]; then
+  printf '9: wg    inet %s/24 scope global wg\n' "${FAKE_SERVER_IP:-10.200.200.50}"
+  exit 0
+fi
 if [[ "$*" == *"-n ow-lab-admin -o -4 addr show dev ow-veth-1-ns"* ]]; then
   printf '7: ow-veth-1-ns    inet %s/24 scope global ow-veth-1-ns\n' "${FAKE_ADMIN_VETH_IP:-10.77.1.2}"
   exit 0
@@ -641,10 +653,101 @@ assert_no_host_lab_commands() {
   fi
 }
 
+assert_probe_invocation() {
+  local namespace="$1" duration="$2" own_ip="$3"
+  shift 3
+  local rules=("$@")
+  python3 - "$FAKE_IP_LOG" "$root/backend/src/firewall/firewall.go" "$namespace" "$duration" "$own_ip" "${rules[@]}" <<'PY'
+import re
+import sys
+
+log_path, firewall_path, namespace, duration, own_ip, *rules = sys.argv[1:]
+with open(log_path, encoding="utf-8") as handle:
+    all_lines = [line.rstrip("\n") for line in handle]
+all_exec = [line for line in all_lines if line.startswith("ip netns exec ")]
+if len(all_exec) != 1:
+    print(f"expected exactly one ip netns exec invocation, got {len(all_exec)}: {all_exec}", file=sys.stderr)
+    sys.exit(1)
+line = all_exec[0]
+if not line.startswith(f"ip netns exec {namespace} "):
+    print(f"probe used the wrong namespace: {line}", file=sys.stderr)
+    sys.exit(1)
+marker = f" lab-probe {duration} "
+if marker not in line:
+    print(f"probe marker missing from: {line}", file=sys.stderr)
+    sys.exit(1)
+targets = line.split(marker, 1)[1].split()
+for needle in ("ping -c 1 -W 1", "timeout 1 bash -c", "/dev/tcp/", "sleep 0.04"):
+    if needle not in line:
+        print(f"probe invocation is missing {needle!r}: {line}", file=sys.stderr)
+        sys.exit(1)
+
+rule_map = {}
+with open(firewall_path, encoding="utf-8") as handle:
+    for raw in handle:
+        if 'ID: "' not in raw:
+            continue
+        rule_id = re.search(r'ID:\s*"([^"]+)"', raw)
+        source = re.search(r'Source:\s*"([^"]+)"', raw)
+        destination = re.search(r'Destination:\s*"([^"]+)"', raw)
+        if rule_id and source and destination:
+            rule_map[rule_id.group(1)] = (source.group(1), destination.group(1))
+
+own_match = re.fullmatch(r"10\.200\.200\.([0-9]+)", own_ip)
+if not own_match:
+    print(f"unexpected own address {own_ip!r}", file=sys.stderr)
+    sys.exit(1)
+own_octet = int(own_match.group(1))
+expected = set()
+for rule in rules:
+    if rule not in rule_map:
+        print(f"rule {rule!r} not found in firewall.go", file=sys.stderr)
+        sys.exit(1)
+    source_range, destination = rule_map[rule]
+    source_match = re.fullmatch(r"10\.200\.200\.([0-9]+)-10\.200\.200\.([0-9]+)", source_range)
+    if not source_match:
+        print(f"unexpected source range {source_range!r} for {rule}", file=sys.stderr)
+        sys.exit(1)
+    if not (int(source_match.group(1)) <= own_octet <= int(source_match.group(2))):
+        print(f"own address {own_ip} is outside the {rule} source range {source_range}", file=sys.stderr)
+        sys.exit(1)
+    dest_match = re.fullmatch(r"10\.200\.200\.([0-9]+)-10\.200\.200\.([0-9]+)", destination)
+    if dest_match:
+        first, last = int(dest_match.group(1)), int(dest_match.group(2))
+    elif destination == "10.200.200.0/24":
+        first, last = 0, 255
+    else:
+        print(f"unsupported destination {destination!r} for {rule}", file=sys.stderr)
+        sys.exit(1)
+    for octet in range(first, last + 1):
+        if octet in (0, 1, 255, own_octet):
+            continue
+        expected.add(f"10.200.200.{octet}")
+
+actual = set(targets)
+if len(targets) != len(actual):
+    print("probe targets contain duplicates", file=sys.stderr)
+    sys.exit(1)
+if actual != expected:
+    print(f"missing targets: {sorted(expected - actual)}", file=sys.stderr)
+    print(f"extra targets: {sorted(actual - expected)}", file=sys.stderr)
+    sys.exit(1)
+for target in targets:
+    target_match = re.fullmatch(r"10\.200\.200\.([0-9]+)", target)
+    if not target_match or int(target_match.group(1)) in (0, 1, 255, own_octet):
+        print(f"forbidden target in probe: {target}", file=sys.stderr)
+        sys.exit(1)
+print("valid")
+PY
+}
+
 # netns up/down: namespace-local routes, veth lifecycle, no host 10.200.200.0/24 changes.
 lab_netns_dir="$temporary/lab-netns"
 make_lab_config "$lab_netns_dir" lab-admin 10.200.200.2/24
 make_lab_config "$lab_netns_dir" lab-guest 10.200.200.200/24
+make_lab_config "$lab_netns_dir" lab-gamer 10.200.200.150/24
+make_lab_config "$lab_netns_dir" lab-employee 10.200.200.100/24
+make_lab_config "$lab_netns_dir" lab-server 10.200.200.50/24
 reset_logs
 if ! OPENWARD_LAB_CONFIG_DIR="$lab_netns_dir" "$root/scripts/fault-injection/lab/netns.sh" up lab-admin lab-guest \
   >"$temporary/netns-up.out" 2>&1; then
@@ -761,9 +864,49 @@ if ! OPENWARD_LAB_CONFIG_DIR="$lab_netns_dir" "$root/scripts/fault-injection/lab
 fi
 pass "lab netns accepts an existing connected /24 peer route"
 
+# Lot B peer indexes 3/4/5 keep the same host safety and namespace-local routes.
+reset_logs
+if ! OPENWARD_LAB_CONFIG_DIR="$lab_netns_dir" "$root/scripts/fault-injection/lab/netns.sh" up lab-gamer lab-employee lab-server \
+  >"$temporary/netns-lotb-up.out" 2>&1; then
+  cat "$temporary/netns-lotb-up.out" >&2
+  fail "lab netns up failed for gamer, employee and server"
+fi
+grep -q 'ip netns add ow-lab-gamer' "$FAKE_IP_LOG" || fail "lab-gamer namespace was not created"
+grep -q 'ip link add ow-veth-3 type veth peer name ow-veth-3-ns' "$FAKE_IP_LOG" || fail "lab-gamer veth index 3 missing"
+grep -q 'ip addr add 10.77.3.1/24 dev ow-veth-3' "$FAKE_IP_LOG" || fail "lab-gamer host veth address missing"
+grep -q 'ip -n ow-lab-gamer addr add 10.77.3.2/24 dev ow-veth-3-ns' "$FAKE_IP_LOG" || fail "lab-gamer namespace veth address missing"
+grep -q 'ip -n ow-lab-gamer addr add 10.200.200.150/24 dev wg' "$FAKE_IP_LOG" || fail "lab-gamer peer address missing"
+grep -q 'ip -n ow-lab-gamer route add 10.200.200.0/24 dev wg' "$FAKE_IP_LOG" || fail "lab-gamer namespace route missing"
+grep -q 'ip netns add ow-lab-employee' "$FAKE_IP_LOG" || fail "lab-employee namespace was not created"
+grep -q 'ip link add ow-veth-4 type veth peer name ow-veth-4-ns' "$FAKE_IP_LOG" || fail "lab-employee veth index 4 missing"
+grep -q 'ip addr add 10.77.4.1/24 dev ow-veth-4' "$FAKE_IP_LOG" || fail "lab-employee host veth address missing"
+grep -q 'ip -n ow-lab-employee addr add 10.200.200.100/24 dev wg' "$FAKE_IP_LOG" || fail "lab-employee peer address missing"
+grep -q 'ip netns add ow-lab-server' "$FAKE_IP_LOG" || fail "lab-server namespace was not created"
+grep -q 'ip link add ow-veth-5 type veth peer name ow-veth-5-ns' "$FAKE_IP_LOG" || fail "lab-server veth index 5 missing"
+grep -q 'ip addr add 10.77.5.1/24 dev ow-veth-5' "$FAKE_IP_LOG" || fail "lab-server host veth address missing"
+grep -q 'ip -n ow-lab-server addr add 10.200.200.50/24 dev wg' "$FAKE_IP_LOG" || fail "lab-server peer address missing"
+if [[ ! -f "$lab_netns_dir/up-lab-gamer" || ! -f "$lab_netns_dir/up-lab-employee" || ! -f "$lab_netns_dir/up-lab-server" ]]; then
+  fail "up state timestamps missing for Lot B peers"
+fi
+if (( $(grep -c '^ip route get 10.200.200.2' "$FAKE_IP_LOG") < 6 )); then
+  fail "Lot B peers did not check the host route before and after"
+fi
+grep -q '^Endpoint = 10.77.5.1:51820$' "$FAKE_WG_CONF_LOG" || fail "lab-server endpoint was not replaced by its lab gateway"
+assert_no_host_lab_commands
+reset_logs
+if ! OPENWARD_LAB_CONFIG_DIR="$lab_netns_dir" "$root/scripts/fault-injection/lab/netns.sh" down lab-gamer lab-employee lab-server \
+  >"$temporary/netns-lotb-down.out" 2>&1; then
+  cat "$temporary/netns-lotb-down.out" >&2
+  fail "lab netns down failed for gamer, employee and server"
+fi
+if [[ -e "$lab_netns_dir/up-lab-gamer" || -e "$lab_netns_dir/up-lab-employee" || -e "$lab_netns_dir/up-lab-server" ]]; then
+  fail "Lot B peers left up state timestamps"
+fi
+pass "lab netns supports gamer, employee and server indexes"
+
 # Lab scenarios dry-run by default without writing windows or traces.
 mkdir -p "$temporary/home-lab-dry"
-for scenario_script in lab_stolen_key.sh lab_guest_scan.sh lab_peers_idle.sh; do
+for scenario_script in lab_stolen_key.sh lab_guest_scan.sh lab_gamer_lateral.sh lab_employee_lateral.sh lab_server_mirror.sh lab_peers_idle.sh; do
   reset_logs
   if ! HOME="$temporary/home-lab-dry" "$root/scripts/fault-injection/lab/$scenario_script" --settle 0 \
     >"$temporary/lab-dry-${scenario_script}.out" 2>&1; then
@@ -776,6 +919,17 @@ if [[ -e "$temporary/home-lab-dry/wardbell-runs" ]]; then
   fail "lab dry run wrote run files or windows"
 fi
 pass "lab scenarios dry-run without side effects"
+
+reset_logs
+if ! HOME="$temporary/home-lab-dry" "$root/scripts/fault-injection/lab/lab_peers_idle.sh" --settle 0 --peers lab-gamer,lab-server \
+  >"$temporary/lab-dry-peers.out" 2>&1; then
+  cat "$temporary/lab-dry-peers.out" >&2
+  fail "lab_peers_idle --peers dry run failed"
+fi
+grep -q 'lab-gamer,lab-server' "$temporary/lab-dry-peers.out" || fail "lab_peers_idle dry run did not show selected peers"
+if [[ -s "$FAKE_IP_LOG" ]]; then
+  fail "lab_peers_idle dry run touched ip"
+fi
 
 # lab_stolen_key refuses when lab-admin has been up for less than 20 minutes.
 lab_short_dir="$temporary/lab-short"
@@ -887,26 +1041,9 @@ if ! printf 'yes\n' | HOME="$temporary/home-lab-scan" FAKE_SLEEP_FAST=1 FAKE_GUE
   cat "$temporary/lab-scan.out" >&2
   fail "lab_guest_scan apply failed"
 fi
-scan_expected="$temporary/scan-expected"
-scan_actual="$temporary/scan-actual"
-: >"$scan_expected"
-for octet in $(seq 2 254); do
-  [[ "$octet" == "200" ]] && continue
-  printf '10.200.200.%s\n' "$octet" >>"$scan_expected"
-done
-sort -o "$scan_expected" "$scan_expected"
-{
-  grep -oE 'ip netns exec ow-lab-guest ping -c 1 -W 1 10\.200\.200\.[0-9]+' "$FAKE_IP_LOG" | awk '{print $NF}' || true
-  grep -oE 'dev/tcp/10\.200\.200\.[0-9]+/80' "$FAKE_IP_LOG" | sed -E 's#dev/tcp/(10\.200\.200\.[0-9]+)/80#\1#' || true
-} | sort -u >"$scan_actual"
-if ! diff -u "$scan_expected" "$scan_actual" >"$temporary/scan.diff"; then
-  cat "$temporary/scan.diff" >&2
-  fail "guest scan targets differ from the firewalled range"
+if ! assert_probe_invocation ow-lab-guest 1 10.200.200.200 guest_to_all; then
+  fail "guest scan probe invocation or targets are wrong"
 fi
-if grep -q '10\.200\.200\.1$\|10\.200\.200\.200$' "$scan_actual"; then
-  fail "guest scan probed the host or its own address"
-fi
-grep -q 'sleep 0\.04' "$FAKE_SLEEP_LOG" || fail "guest scan rate limit sleep missing"
 grep -q 'openward_firewall_drops_total' "$FAKE_CURL_LOG" || fail "guest scan verification query is wrong"
 grep -q 'rule="guest_to_all"' "$FAKE_CURL_LOG" || fail "guest scan verification rule is wrong"
 scan_files=("$temporary/home-lab-scan"/wardbell-runs/*-lab_guest_scan.json)
@@ -939,6 +1076,69 @@ fi
 grep -q $'lab_peers_idle\tbenign\t' "$temporary/home-lab-idle/wardbell-runs/lab-windows.tsv" || fail "lab_peers_idle window row missing"
 pass "lab_peers_idle records a benign silent window"
 
+# Lot B scans: one namespace invocation, firewall-derived targets and both rule metrics.
+for spec in \
+  "lab_gamer_lateral.sh:ow-lab-gamer:10.200.200.150:gamer_to_internal,gamer_to_guest" \
+  "lab_employee_lateral.sh:ow-lab-employee:10.200.200.100:employee_to_servers,employee_to_humans" \
+  "lab_server_mirror.sh:ow-lab-server:10.200.200.50:server_to_admin,server_to_humans"; do
+  IFS=':' read -r scenario_script namespace own_ip rule_csv <<< "$spec"
+  scenario="${scenario_script%.sh}"
+  scenario_home="$temporary/home-$scenario"
+  mkdir -p "$scenario_home"
+  IFS=',' read -ra rules <<< "$rule_csv"
+  reset_logs
+  if ! printf 'yes\n' | HOME="$scenario_home" "$root/scripts/fault-injection/lab/$scenario_script" \
+    --apply --duration 1 --settle 0 >"$temporary/$scenario.out" 2>&1; then
+    cat "$temporary/$scenario.out" >&2
+    fail "$scenario apply failed"
+  fi
+  if ! assert_probe_invocation "$namespace" 1 "$own_ip" "${rules[@]}"; then
+    fail "$scenario probe invocation or targets are wrong"
+  fi
+  for rule in "${rules[@]}"; do
+    grep -q "rule=\"$rule\"" "$FAKE_CURL_LOG" || fail "$scenario verification missing rule $rule"
+  done
+  scenario_files=("$scenario_home"/wardbell-runs/*-"$scenario".json)
+  if [[ ! -e "${scenario_files[0]}" ]]; then
+    fail "$scenario wrote no trace via collect_only"
+  fi
+  if [[ "$(validate_run "${scenario_files[0]}" "$scenario" real 0)" != "valid" ]]; then
+    fail "$scenario run file is invalid"
+  fi
+  grep -q "$scenario"$'\treal\t' "$scenario_home/wardbell-runs/lab-windows.tsv" || fail "$scenario window row missing"
+  assert_no_host_lab_commands
+  pass "$scenario uses one namespace invocation and only its DROP ranges"
+done
+
+# lab_peers_idle --peers selects and checks the requested namespaces.
+mkdir -p "$temporary/home-lab-idle-peers"
+reset_logs
+if ! printf 'yes\n' | HOME="$temporary/home-lab-idle-peers" FAKE_SLEEP_FAST=1 \
+  "$root/scripts/fault-injection/lab/lab_peers_idle.sh" --peers lab-gamer,lab-server --apply \
+  --duration 1 --settle 0 >"$temporary/lab-idle-peers.out" 2>&1; then
+  cat "$temporary/lab-idle-peers.out" >&2
+  fail "lab_peers_idle --peers apply failed"
+fi
+grep -q '^ip netns exec ow-lab-gamer true$' "$FAKE_IP_LOG" || fail "lab_peers_idle did not check lab-gamer"
+grep -q '^ip netns exec ow-lab-server true$' "$FAKE_IP_LOG" || fail "lab_peers_idle did not check lab-server"
+if grep -qE '^ip netns exec ow-lab-(admin|guest) true$' "$FAKE_IP_LOG"; then
+  fail "lab_peers_idle --peers checked unselected peers"
+fi
+idle_peer_files=("$temporary/home-lab-idle-peers"/wardbell-runs/*-lab_peers_idle.json)
+if [[ ! -e "${idle_peer_files[0]}" ]]; then
+  fail "lab_peers_idle --peers wrote no trace"
+fi
+if [[ "$(validate_run "${idle_peer_files[0]}" lab_peers_idle benign 0)" != "valid" ]]; then
+  fail "lab_peers_idle --peers run file is invalid"
+fi
+reset_logs
+if "$root/scripts/fault-injection/lab/lab_peers_idle.sh" --peers lab-bogus --settle 0 \
+  >"$temporary/lab-idle-bad-peer.out" 2>&1; then
+  fail "lab_peers_idle accepted an unknown peer with --peers"
+fi
+grep -q 'unknown lab peer' "$temporary/lab-idle-bad-peer.out" || fail "unknown peer error missing"
+pass "lab_peers_idle accepts --peers and rejects unknown peers"
+
 # Lab apply refuses a foreign hostname before asking for confirmation.
 reset_logs
 if FAKE_HOSTNAME=some-other-host "$root/scripts/fault-injection/lab/lab_peers_idle.sh" \
@@ -946,6 +1146,14 @@ if FAKE_HOSTNAME=some-other-host "$root/scripts/fault-injection/lab/lab_peers_id
   fail "lab scenario accepted a foreign hostname"
 fi
 grep -q 'vps-ded0d41e' "$temporary/lab-host.out" || fail "lab hostname refusal reason missing"
+for scenario_script in lab_gamer_lateral.sh lab_employee_lateral.sh lab_server_mirror.sh; do
+  reset_logs
+  if FAKE_HOSTNAME=some-other-host "$root/scripts/fault-injection/lab/$scenario_script" \
+    --apply --duration 1 --settle 0 >"$temporary/lab-host-$scenario_script.out" 2>&1; then
+    fail "$scenario_script accepted a foreign hostname"
+  fi
+  grep -q 'vps-ded0d41e' "$temporary/lab-host-$scenario_script.out" || fail "$scenario_script hostname refusal reason missing"
+done
 pass "lab scenarios refuse a foreign hostname"
 
 echo "fault injection tests passed"

@@ -372,20 +372,24 @@ are not meaningful.
 ## Lab d'attaques
 
 The attack lab records labeled real traces on a disposable lab setup. It is not
-a penetration-testing tool: it sends scripted traffic only from two disposable
-peers that belong to this deployment, inside their own network namespaces.
+a penetration-testing tool: it sends scripted traffic only from disposable peers
+that belong to this deployment, inside their own network namespaces. Lot A uses
+`lab-admin` and `lab-guest`; Lot B adds `lab-gamer`, `lab-employee` and
+`lab-server` to cover the other firewall rules.
 
 ### Prerequisites
 
 - Run the lab on host `vps-ded0d41e`; `netns.sh` refuses any other hostname.
-- Create `lab-admin` in the dashboard with zone `admin` and device type
-  `desktop`, and `lab-guest` with zone `guest` and device type `desktop`. Do not
-  create a server-zone lab peer: `always_on=1` would keep the availability
-  signal active all the time.
-- Copy each peer config from the dashboard to `/etc/openward-lab/lab-admin.conf`
-  and `/etc/openward-lab/lab-guest.conf`, owned by root with mode `0600`. Treat
-  the private keys as secrets; never paste them into a shell history, an issue
-  or a document. The scripts never print the private key.
+- Lot A: create `lab-admin` in the dashboard with zone `admin` and device type
+  `desktop`, and `lab-guest` with zone `guest` and device type `desktop`.
+- Lot B: create `lab-gamer` with zone `gamer`, `lab-employee` with zone
+  `employee`, and `lab-server` with zone `shared_server`, all with device type
+  `desktop`. Create only the Lot B peers when running Lot B. `lab-server` is in
+  an always-on zone; see the Lot B constraint below before unmounting it.
+- Copy each peer config used from the dashboard to `/etc/openward-lab/<peer>.conf`,
+  owned by root with mode `0600`. Treat the private keys as secrets; never paste
+  them into a shell history, an issue or a document. The scripts never print the
+  private key.
 - Wait at least one hour after creating the peers before recording a run, so
   `young_peer` (age below one hour) is not active. Also wait at least 20 minutes
   after `netns.sh up` before `lab_stolen_key`, because the first connection is
@@ -409,10 +413,18 @@ scripts/fault-injection/lab/lab_guest_scan.sh --apply
 scripts/fault-injection/lab/lab_stolen_key.sh --apply
 
 scripts/fault-injection/lab/netns.sh down lab-admin lab-guest
+
+# Lot B:
+scripts/fault-injection/lab/netns.sh up lab-gamer lab-employee lab-server
+scripts/fault-injection/lab/lab_gamer_lateral.sh --apply
+scripts/fault-injection/lab/lab_employee_lateral.sh --apply
+scripts/fault-injection/lab/lab_server_mirror.sh --apply
+scripts/fault-injection/lab/lab_peers_idle.sh --apply --peers lab-gamer,lab-employee,lab-server
+scripts/fault-injection/lab/netns.sh down lab-gamer lab-employee lab-server
 ```
 
-All three scenarios are dry runs by default. `--apply` asks for `yes`. Their
-defaults are 240 seconds and a 900 second settle, and collection is delegated to
+All scenarios are dry runs by default. `--apply` asks for `yes`. Their defaults
+are 240 seconds and a 900 second settle, and collection is delegated to
 `collect_only.sh`. `netns.sh` creates one namespace `ow-<peer>`, a veth pair
 with host address `10.77.<n>.1/24`, a namespace address `10.77.<n>.2/24`, and a
 WireGuard interface inside the namespace with the peer address from its config,
@@ -434,14 +446,46 @@ when exhausted. `lab_guest_scan` reads the real `guest_to_all` rule from
 `10.200.200.0/24`) and only probes unicast destinations in that subnet, never
 `10.200.200.1` and never the lab-guest address itself. It sends one ping and
 one bash `/dev/tcp` connection (port 80, timeout 1 second) per target at most
-50 packets per second. `lab_peers_idle` records a benign silent window with both
-peers up.
+50 packets per second. `lab_peers_idle` records a benign silent window with the
+selected peers up; `--peers` takes a comma-separated list and defaults to
+`lab-admin,lab-guest`.
+
+### Lot B: gamer, employee and server
+
+Lot B adds three scenarios that read their destination ranges from the real
+rules in `backend/src/firewall/firewall.go` and validate that the source peer
+address falls inside the rule's source range:
+
+- `lab_gamer_lateral`: from `lab-gamer`, targets `gamer_to_internal` and
+  `gamer_to_guest`; verifies both drop counters. Expected band: `grey` through
+  the lateral floor.
+- `lab_employee_lateral`: from `lab-employee`, targets `employee_to_servers` and
+  `employee_to_humans`; verifies both drop counters. Expected band: `grey`
+  through the lateral floor.
+- `lab_server_mirror`: from `lab-server`, targets `server_to_admin` and
+  `server_to_humans` (the mirror signal); verifies both drop counters. Expected
+  band: `send_direct` through the `isolation_breach` floor, with one critical
+  mail.
+
+Every scan excludes `10.200.200.1`, `.0`, `.255` and the source peer's own
+address. The whole ping and `/dev/tcp` probe loop runs in one bash invocation
+inside the namespace, so each scan makes a single `ip netns exec` call instead
+of one per probe; this removes the per-probe process creation that raised
+`host_stress` during the earlier guest scan. `lab_peers_idle --peers` accepts
+any comma-separated subset of the five lab peers and checks that those
+namespaces are up.
+
+`lab-server` is in the `shared_server` zone, so it is always-on. Keep it mounted
+until its revocation: revoke it in the dashboard first, then run
+`netns.sh down lab-server`. If it is unmounted while still active,
+`always_on_silent` fires and the availability floor sends critical mails.
 
 At the end of each scenario the script queries the Prometheus API at
 `http://localhost:9090/api/v1/query` (not the token-protected metrics endpoint)
 and requires a positive increase for the expected signal: `guest_to_all` for
-the scan and `openward_peer_endpoint_new_ip_total{peer="lab-admin"}` for the
-stolen-key run. Every completed window is appended to
+the guest scan, `openward_peer_endpoint_new_ip_total{peer="lab-admin"}` for the
+stolen-key run, and both rule counters for the selected Lot B scan. Every
+completed window is appended to
 `~/wardbell-runs/lab-windows.tsv` with columns `scenario`, `label`, `start` and
 `end` (ISO UTC), including windows whose verification fails.
 
@@ -451,21 +495,23 @@ These are scripted attacks on our own disposable peers, not real attackers, and
 the scanner never targets an external address. Every run also enters the seven
 day baseline used by the IDF, so repeated lab runs change the baseline. Keep the
 number of repetitions modest and use `lab-windows.tsv` to exclude lab windows
-from any baseline analysis. With the placeholder settings, the guest scan alone
-is expected to stay below the grey threshold (one lateral signal), while the
-stolen-key admin desktop signal is expected to reach grey through the
-`admin_desktop_new_endpoint` floor. Weights, thresholds and scales remain
-placeholders; no accuracy or security-detection guarantee is claimed.
+from any baseline analysis. With the placeholder settings and the lateral grey
+floor, the guest, gamer and employee scans are expected to reach grey through
+the lateral floor, the server mirror is expected to reach send_direct through
+the `isolation_breach` floor, and the stolen-key admin desktop signal reaches
+grey through the `admin_desktop_new_endpoint` floor. Weights, thresholds and
+scales remain placeholders; no accuracy or security-detection guarantee is
+claimed.
 
-The scenarios use fixed labels: `real` for the guest scan and stolen-key runs,
-and `benign` for the idle run. The lab assumes that host forwarding is enabled
+The scenarios use fixed labels: `real` for the scans, mirror and stolen-key
+runs, and `benign` for the idle run. The lab assumes that host forwarding is enabled
 and that UDP traffic from the `10.77.<n>.0/24` veth to the WireGuard listen port
 is allowed by the host; those rules cannot be verified by these scripts without
-root on the lab host. After
-the runs, remove the namespaces with `netns.sh down`, optionally delete
-`/etc/openward-lab/used-*`, and delete the two disposable peers in the
-dashboard. Keep `lab-windows.tsv` if the traces are retained, so the same
-windows can be excluded from baseline analysis.
+root on the lab host. After the runs, remove the namespaces with `netns.sh down`,
+optionally delete `/etc/openward-lab/used-*`, and delete the disposable peers in
+the dashboard. Revoke `lab-server` before unmounting its namespace, as described
+above. Keep `lab-windows.tsv` if the traces are retained, so the same windows can
+be excluded from baseline analysis.
 
 ## Troubleshooting
 
