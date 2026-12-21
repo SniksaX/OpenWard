@@ -457,9 +457,10 @@ func (s *Service) Tick(ctx context.Context) (Decision, error) {
 	}
 
 	key := decision.Band + "|" + decisiveFamily(ev.output)
-	posted, deduplicated, postFailure := s.postNormalAlert(ctx, now, key, ev.window, ev.output)
+	posted, deduplicated, resolved, postFailure := s.postNormalAlert(ctx, now, key, ev.window, ev.output)
 	decision.Posted = posted
 	decision.Deduplicated = deduplicated
+	decision.Resolved = resolved
 	decision.PostFailure = postFailure
 	if posted || deduplicated {
 		s.state.ignoreStreak = 0
@@ -1072,19 +1073,32 @@ func (s *Service) postOrDedup(ctx context.Context, now time.Time, key string, la
 	return s.postOrDedupSlot(ctx, now, key, labels, annotations, &s.state.active)
 }
 
-// postNormalAlert posts a normal scoring alert. The best-effort offender
-// lookup runs only when the alert is actually going to be posted, never for
-// self-failure, history-failure or resolved alerts. An offender lookup error
-// leaves the annotations unchanged and the alert is still posted.
-func (s *Service) postNormalAlert(ctx context.Context, now time.Time, key string, window wardbell.Window, output wardbell.Output) (posted, deduplicated, postFailure bool) {
+// postNormalAlert posts a normal scoring alert. When the active alert has a
+// different key, it first resolves that previous alert with its stored labels
+// and annotations and endsAt = now. A failed resolve is reported but does not
+// block the new alert. The best-effort offender lookup runs only when the new
+// alert is actually going to be posted, never for self-failure or
+// history-failure alerts. An offender lookup error leaves the annotations
+// unchanged and the alert is still posted.
+func (s *Service) postNormalAlert(ctx context.Context, now time.Time, key string, window wardbell.Window, output wardbell.Output) (posted, deduplicated, resolved, postFailure bool) {
 	if dedupAlert(s.state.active, now, key) {
-		return false, true, false
+		return false, true, false, false
+	}
+	if s.state.active != nil && s.state.active.key != key {
+		endsAt := now
+		if err := s.postAlert(ctx, s.state.active.labels, s.state.active.annotations, &endsAt); err != nil {
+			postFailure = true
+		} else {
+			resolved = true
+			s.state.active = nil
+		}
 	}
 	labels, annotations := normalAlert(window, output)
 	if offenders := s.offenderAnnotation(ctx, output); offenders != "" {
 		annotations["offenders"] = offenders
 	}
-	return s.postOrDedupSlot(ctx, now, key, labels, annotations, &s.state.active)
+	posted, deduplicated, newPostFailure := s.postOrDedupSlot(ctx, now, key, labels, annotations, &s.state.active)
+	return posted, deduplicated, resolved, postFailure || newPostFailure
 }
 
 func dedupAlert(slot *activeAlert, now time.Time, key string) bool {
