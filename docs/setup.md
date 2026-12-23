@@ -166,8 +166,9 @@ One-time sequence:
 2. Temporarily set `APP_ENV=dev` **and** `ALLOW_INSECURE_LOCAL=true`. Restart.
    A loud warning is printed. This is the only supported way to reach
    `POST /api/login` and `POST /api/createPeer` from outside the tunnel.
-3. Log in, deploy a peer with network role `admin`. Import the client config and
-   bring the tunnel up.
+3. Log in, deploy a peer with network role `admin`. The browser creates the
+   device key and shows the client config once: save it before leaving the page,
+   import it and bring the tunnel up.
 4. Unset both variables. Restart. Further API calls must come from that admin
    peer's VPN address.
 5. Remove `ADMIN_PASSWORD` from the environment.

@@ -102,7 +102,7 @@ Use [NetBird](https://netbird.io), [Tailscale](https://tailscale.com) or [Headsc
 Know these limits before you install it:
 
 - **Access follows the device, not the person.** Whoever holds a device's WireGuard key gets its zone. There is no SSO, no MFA and no device health check.
-- **Device keys are stored on the gateway.** OpenWard generates each device's private key and keeps its config in SQLite, unencrypted, until the device is revoked. Protect the database file and its backups.
+- **The dashboard is trusted code.** Device keys are created in the browser and never sent to the gateway, and the config is shown once. The gateway still serves the dashboard itself, so whoever controls the gateway could change that code.
 - **The gateway is a single point of failure.** All VPN traffic goes through it.
 - **Zones are fixed.** There is one `/24`, six zones, and no custom rules from the dashboard.
 - **No external security audit.** I run it every day on my own servers with a handful of devices.

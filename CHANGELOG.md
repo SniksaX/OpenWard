@@ -2,6 +2,22 @@
 
 All notable changes to OpenWard are documented in this file.
 
+## Unreleased
+
+### Changed
+
+- **Breaking API change:** `POST /api/createPeer` now requires `public_key`, the WireGuard public key of the device. An invalid key returns 400 and a key that any device already used, revoked ones included, returns 409. The returned `client_config` holds `PrivateKey = <PRIVATE_KEY>` for the caller to replace.
+- Device private keys are created in the browser and never sent to the gateway. The dashboard shows the config once, when the device is created.
+- Unknown `/api/` paths return 404 instead of the dashboard page.
+
+### Removed
+
+- **Breaking API change:** `GET /api/peers/{publicKey}/config` and the config download on the peer page.
+
+### Security
+
+- Device configs are no longer stored. The first start erases the configs and private keys that earlier releases kept in the database. This cannot be undone. Connected devices keep working; see the upgrade notes in `docs/operations.md`.
+
 ## 0.8.0 - 2026-12-19
 
 ### Added
