@@ -368,9 +368,9 @@ annotations `fail_open=1`, `history_failure=1`, deduplicated on the same 10
 minute placeholder and resolved when the history query succeeds again (a
 successful history query with N=0 posts no alert); Alertmanager post failures
 are retried on the next tick.
-A repeated band and top family is not re-posted within 10 minutes, and an active
-alert is resolved after two consecutive ignore ticks. These durations are
-placeholders.
+A repeated band and decisive family (the floor family, otherwise the top family)
+is not re-posted within 10 minutes, and an active alert is resolved after two
+consecutive ignore ticks. These durations are placeholders.
 
 Do not trust any threshold until Prometheus has at least 7 days of baseline
 data: the baseline queries use `quantile_over_time(0.5, ...[7d:window])` and
@@ -384,12 +384,12 @@ shrink N. The job value `openward` is a validated placeholder from the embedded
 `queries.json` and is rendered with quoting; it is not read from the environment.
 If the history query fails, returns no data, or yields no usable windows, N is 0
 and the result is marked `uncalibrated`: floor signals (all `isolation_breach`
-signals and the availability floor signals `service_down`, `always_on_silent`
-and `config_sync_failure`) use the placeholder `idf_floor_uncalibrated` (1.0) so
-their `x` stays above 0 and their floor still sends; other families score 0 and
-ignore. The alert annotation and summary carry the `uncalibrated` flag. Before
-7 days of data the baseline medians and fire counts are incomplete and scores
-are not meaningful.
+and `lateral` signals, the availability floor signals `service_down`,
+`always_on_silent` and `config_sync_failure`, and `admin_desktop_new_endpoint`)
+use the placeholder `idf_floor_uncalibrated` (1.0) so their `x` stays above 0 and
+their floor still sends; other signals score 0. The alert annotation and summary
+carry the `uncalibrated` flag. Before 7 days of data the baseline medians and
+fire counts are incomplete and scores are not meaningful.
 
 ## Lab d'attaques
 

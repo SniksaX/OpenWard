@@ -87,9 +87,12 @@ I test it by attacking my own setup. Disposable devices run in Linux network nam
 | Gamer probes blocked zones | Warning on 18 of 18 checks |
 | Employee probes blocked zones | Warning on 19 of 19 checks |
 | Server tries to reach user devices | Critical on 18 of 18 checks, mail after about 1 minute |
+| Two machines share one admin key | Warning on 15 of 19 checks |
 | Same devices, idle | No mail |
 
 Read these numbers with care. Each scenario ran once with the current rules, the attacks are scripted, and the thresholds are not calibrated. On these noisy attacks, simple Prometheus threshold rules alerted just as fast. Wardbell has not been shown to detect more than they do.
+
+An admin computer that simply changes network triggers the same warning. The mail includes facts such as known network and address flaps to help tell the cases apart.
 
 The first guest scan was missed: its score stayed below the alert threshold. That run led to the rule that catches it now. Details are in [docs/wardbell.md](docs/wardbell.md).
 
