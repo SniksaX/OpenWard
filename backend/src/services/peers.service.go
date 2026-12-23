@@ -299,16 +299,3 @@ func (s *PeerService) removePeerLive(interfaceName string, pubKeyStr string) err
 
 	return client.ConfigureDevice(interfaceName, deviceConfig)
 }
-
-func (s *PeerService) GetPeerConfigString(publicKey string) (string, error) {
-	config, err := s.Repo.GetPeerConfig(publicKey)
-	if err != nil {
-		return "", fmt.Errorf("failed to locate config in database: %v", err)
-	}
-
-	if config == "" {
-		return "", fmt.Errorf("no config was stored for this peer")
-	}
-
-	return config, nil
-}

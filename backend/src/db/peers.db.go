@@ -363,19 +363,6 @@ func (p *PeersRepo) ClaimPeer(tx *sql.Tx, peerID, userID int) error {
 	return nil
 }
 
-func (p *PeersRepo) GetPeerConfig(publicKey string) (string, error) {
-	query := `SELECT client_config FROM peers WHERE public_key = ?`
-
-	var config sql.NullString
-
-	err := p.db.QueryRow(query, publicKey).Scan(&config)
-	if err != nil {
-		return "", err
-	}
-
-	return config.String, nil
-}
-
 func (p *PeersRepo) GetPeerStatus(publicKey string) (string, error) {
 	var status string
 	if err := p.db.QueryRow(`SELECT status FROM peers WHERE public_key = ? LIMIT 1`, publicKey).Scan(&status); err != nil {

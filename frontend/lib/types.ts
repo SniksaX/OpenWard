@@ -116,10 +116,6 @@ export interface CreatePeerResponse {
   client_config: string
 }
 
-export interface PeerConfigResponse {
-  config: string
-}
-
 export interface JwtClaims {
   user_id?: number
   username?: string

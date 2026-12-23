@@ -118,20 +118,6 @@ function PeerDetailContent() {
     { label: 'Latest Handshake', value: peer.lastSeen },
   ]
 
-  const handleExportConfig = async () => {
-    try {
-      const res = await api.getPeerConfig(peer.pubKey)
-      const blob = new Blob([res.config], { type: 'text/plain' })
-      const url = window.URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${peer.identifier.replace(/\s+/g, '_')}_wg0.conf`
-      a.click()
-    } catch {
-      alert("Failed to download config!")
-    }
-  }
-
   const handleRevoke = async () => {
     if (confirm('CRITICAL: Are you sure you want to permanently revoke this peer?')) {
       try {
@@ -178,7 +164,6 @@ function PeerDetailContent() {
         <div className="flex flex-col gap-4">
           <PeerConfig config={configItems} />
           <NodeOperations
-            onExportConfig={handleExportConfig}
             onRevoke={handleRevoke}
             canRevoke={!revoked}
           />

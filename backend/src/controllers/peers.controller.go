@@ -188,21 +188,3 @@ func (c *PeersController) GetUserPeers(w http.ResponseWriter, r *http.Request) {
 
 	utils.WriteJson(w, http.StatusOK, map[string]any{"peers": c.mergeLiveStats(peers)})
 }
-
-func (c *PeersController) GetPeerConfig(w http.ResponseWriter, r *http.Request) {
-	publicKey := r.PathValue("publicKey")
-	if publicKey == "" {
-		utils.WriteError(w, http.StatusBadRequest, "Public key is required")
-		return
-	}
-
-	configString, err := c.Service.GetPeerConfigString(publicKey)
-	if err != nil {
-		utils.WriteError(w, http.StatusNotFound, err.Error())
-		return
-	}
-
-	utils.WriteJson(w, http.StatusOK, map[string]string{
-		"config": configString,
-	})
-}

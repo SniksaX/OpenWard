@@ -148,11 +148,6 @@ func TestRevokePeerNullsClientConfig(t *testing.T) {
 	if cfg.Valid {
 		t.Fatalf("client_config still set: %q", cfg.String)
 	}
-
-	_, err = svc.GetPeerConfigString(pub)
-	if err == nil || !strings.Contains(err.Error(), "no config was stored") {
-		t.Fatalf("expected no config stored error, got %v", err)
-	}
 }
 
 func TestCreatePeerValidationRejectsBeforeWrite(t *testing.T) {
