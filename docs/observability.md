@@ -272,17 +272,20 @@ send resolved mail.
 
 | Alert | Severity | Rule | Delivery |
 |---|---|---|---|
-| `OpenWardEndpointFlap` | warning | `increase(openward_peer_endpoint_flaps_total[15m]) > 0`, every device type | email-noresolve |
+| `OpenWardEndpointFlap` | warning | `increase(openward_peer_endpoint_flaps_total[15m])`: `> 0` for non-mobile peers, `> 2.5` (at least 3 flaps) for mobile peers | email-noresolve |
 | `OpenWardServerNewEndpoint` | warning | `increase(openward_peer_endpoint_new_ip_total{device_type="server"}[15m]) > 0` | email-noresolve |
 | `OpenWardNewEndpointIP` | info | `increase(openward_peer_endpoint_new_ip_total{device_type=~"desktop|unknown"}[15m]) > 0` | email-digest |
 
 There is no rule for a new IP on a mobile peer alone. Mobile peers roam between
 Wi-Fi and mobile networks and routinely get a new source IP, so a new IP alone
 is weak evidence and would be noisy. Mobile new IPs are still counted in
-`openward_peer_endpoint_new_ip_total` and available to Wardbell, and a rapid
-A-B-A endpoint sequence still triggers `OpenWardEndpointFlap` for every device
-type. The trade-off is that a stolen mobile key that only moves to a new IP,
-without a flap or another signal, does not page a dedicated IP rule.
+`openward_peer_endpoint_new_ip_total` and available to Wardbell. A single A-B-A
+endpoint sequence triggers `OpenWardEndpointFlap` for non-mobile peers; mobile
+peers need at least 3 flaps in 15 minutes, which can mean two devices share one
+key. The rule uses 2.5 because `increase()` extrapolates; the threshold is a
+placeholder. The trade-off is that a stolen mobile key that only moves to a new
+IP, or flaps fewer than 3 times in 15 minutes without another signal, does not
+page a dedicated IP rule.
 
 None of these three rules has a `for:` clause. The counters only increment on
 the intended event and the expressions already use 15 minute increase windows;
@@ -471,7 +474,8 @@ thresholds and promtool unit tests.
 - Alert thresholds are placeholders. Calibrate them from recorded traces in
   v0.9.0; every placeholder threshold is commented in the rules file.
 - Endpoint changes compare IP only. New mobile IPs are recorded in metrics but
-  do not page on their own; rapid A-B-A flapping pages for every device type.
+  do not page on their own; A-B-A flapping pages on the first flap for
+  non-mobile peers and on at least 3 flaps in 15 minutes for mobile peers.
   See Alert routing for the trade-off.
 - Firewall counters reset when the tunnel is restarted, because `wg-quick`
   recreates the rules. Prometheus treats the reset as a counter reset.
