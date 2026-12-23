@@ -469,9 +469,27 @@ tests:
   - interval: 1m
     input_series:
       - series: 'openward_peer_endpoint_flaps_total{peer="phone",zone="employee",device_type="mobile"}'
-        values: '0+1x10'
+        values: '0x4 1x10'
     alert_rule_test:
-      - eval_time: 10m
+      - eval_time: 12m
+        alertname: OpenWardEndpointFlap
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_peer_endpoint_flaps_total{peer="phone",zone="employee",device_type="mobile"}'
+        values: '0x3 1x3 2x10'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: OpenWardEndpointFlap
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_peer_endpoint_flaps_total{peer="phone",zone="employee",device_type="mobile"}'
+        values: '0x1 1x1 2x1 3x1 4x10'
+    alert_rule_test:
+      - eval_time: 12m
         alertname: OpenWardEndpointFlap
         exp_alerts:
           - exp_labels:
@@ -482,7 +500,43 @@ tests:
               signal: endpoint
             exp_annotations:
               summary: "Peer endpoint flap"
-              description: "A peer endpoint IP alternated A-B-A within the placeholder 10 minute flap window (counted over the last 15 minutes), for any device type. Placeholder windows, calibrate from recorded traces in v0.8.0."
+              description: "A peer endpoint IP alternated A-B-A within the placeholder 10 minute flap window. Non-mobile peers alert on the first flap, mobile peers on at least 3 flaps in 15 minutes. Two devices sharing one key is a possible cause. Placeholder thresholds, calibrate from recorded traces."
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_peer_endpoint_flaps_total{peer="desk",zone="admin",device_type="desktop"}'
+        values: '0x4 1x10'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: OpenWardEndpointFlap
+        exp_alerts:
+          - exp_labels:
+              peer: desk
+              zone: admin
+              device_type: desktop
+              severity: warning
+              signal: endpoint
+            exp_annotations:
+              summary: "Peer endpoint flap"
+              description: "A peer endpoint IP alternated A-B-A within the placeholder 10 minute flap window. Non-mobile peers alert on the first flap, mobile peers on at least 3 flaps in 15 minutes. Two devices sharing one key is a possible cause. Placeholder thresholds, calibrate from recorded traces."
+
+  - interval: 1m
+    input_series:
+      - series: 'openward_peer_endpoint_flaps_total{peer="srv",zone="hidden_server",device_type="server"}'
+        values: '0x4 1x10'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: OpenWardEndpointFlap
+        exp_alerts:
+          - exp_labels:
+              peer: srv
+              zone: hidden_server
+              device_type: server
+              severity: warning
+              signal: endpoint
+            exp_annotations:
+              summary: "Peer endpoint flap"
+              description: "A peer endpoint IP alternated A-B-A within the placeholder 10 minute flap window. Non-mobile peers alert on the first flap, mobile peers on at least 3 flaps in 15 minutes. Two devices sharing one key is a possible cause. Placeholder thresholds, calibrate from recorded traces."
 
   - interval: 1m
     input_series:
