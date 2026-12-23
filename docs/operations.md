@@ -375,7 +375,8 @@ The attack lab records labeled real traces on a disposable lab setup. It is not
 a penetration-testing tool: it sends scripted traffic only from disposable peers
 that belong to this deployment, inside their own network namespaces. Lot A uses
 `lab-admin` and `lab-guest`; Lot B adds `lab-gamer`, `lab-employee` and
-`lab-server` to cover the other firewall rules.
+`lab-server` to cover the other firewall rules; Lot C records identity
+scenarios with `lab-admin` only.
 
 ### Prerequisites
 
@@ -392,8 +393,8 @@ that belong to this deployment, inside their own network namespaces. Lot A uses
   private key.
 - Wait at least one hour after creating the peers before recording a run, so
   `young_peer` (age below one hour) is not active. Also wait at least 20 minutes
-  after `netns.sh up` before `lab_stolen_key`, because the first connection is
-  itself a new endpoint IP.
+  after `netns.sh up` before `lab_admin_roam` or a Lot C scenario, because the
+  first connection is itself a new endpoint IP.
 - The host WireGuard interface is detected from the interface that carries
   `10.200.200.1` using `ip -o addr`; its listen port is read with
   `wg show <interface> listen-port`. No interface name is assumed.
@@ -410,7 +411,7 @@ scripts/fault-injection/lab/netns.sh status lab-admin lab-guest
 # After at least 20 minutes up (and one hour after peer creation):
 scripts/fault-injection/lab/lab_peers_idle.sh --apply
 scripts/fault-injection/lab/lab_guest_scan.sh --apply
-scripts/fault-injection/lab/lab_stolen_key.sh --apply
+scripts/fault-injection/lab/lab_admin_roam.sh --apply
 
 scripts/fault-injection/lab/netns.sh down lab-admin lab-guest
 
@@ -421,6 +422,13 @@ scripts/fault-injection/lab/lab_employee_lateral.sh --apply
 scripts/fault-injection/lab/lab_server_mirror.sh --apply
 scripts/fault-injection/lab/lab_peers_idle.sh --apply --peers lab-gamer,lab-employee,lab-server
 scripts/fault-injection/lab/netns.sh down lab-gamer lab-employee lab-server
+
+# Lot C, with lab-admin up for at least 20 minutes, 20 minutes between runs:
+scripts/fault-injection/lab/netns.sh up lab-admin
+scripts/fault-injection/lab/lab_admin_roam.sh --apply
+scripts/fault-injection/lab/lab_admin_travel.sh --apply
+scripts/fault-injection/lab/lab_shared_key.sh --apply
+scripts/fault-injection/lab/netns.sh down lab-admin
 ```
 
 All scenarios are dry runs by default. `--apply` asks for `yes`. Their defaults
@@ -436,9 +444,9 @@ interface or route checks. Before and after every `up`/`down`,
 otherwise the peer is torn down and the command fails. `down` is idempotent and
 has an interruption cleanup trap.
 
-`lab_stolen_key` changes the lab-admin namespace source address at the middle
-of the window to an address never used for that peer, chosen from
-`10.77.1.2-254`. Used addresses are kept in
+`lab_admin_roam` is benign: the same device gets a new IP on the same network. It
+changes the lab-admin namespace source address at the middle of the window to an
+address never used for that peer, chosen from `10.77.1.2-254`. Used addresses are kept in
 `/etc/openward-lab/used-lab-admin` (root, `0600`) and are never reused because
 the endpoint tracker remembers endpoint IPs for 30 days; the pool is refused
 when exhausted. `lab_guest_scan` reads the real `guest_to_all` rule from
@@ -480,11 +488,56 @@ until its revocation: revoke it in the dashboard first, then run
 `netns.sh down lab-server`. If it is unmounted while still active,
 `always_on_silent` fires and the availability floor sends critical mails.
 
+### Lot C: identity scenarios
+
+| Scenario | Label | Expected facts |
+| :--- | :--- | :--- |
+| `lab_admin_roam` | `benign` | known network, known port, 0 flaps |
+| `lab_admin_travel` | `benign` | new network, new port, 0 flaps |
+| `lab_shared_key` | `real` | at least 1 flap; `known_*` can change between ticks because the server keeps only the latest endpoint |
+
+- `lab_admin_travel`: the same device moves to a new network. At the middle of
+  the window lab-admin gets `10.<b>.1.2/24` and a new random WireGuard port, and
+  its endpoint becomes `10.<b>.1.1` on the same veth. The previous address, port
+  and endpoint are restored after the trace is collected, or at once if the run
+  fails or is interrupted before the settle.
+- `lab_shared_key`: two machines use the lab-admin key at the same time.
+  lab-admin stays unchanged, and a second namespace `ow-lab-clone` on
+  `10.<b>.1.0/24` uses the same config with its own port. Both ping
+  `10.200.200.1` once per second for the whole window. The clone and both ping
+  loops are removed before the settle, and on any failure or signal. The script
+  prints the measured flap increase and only requires it to be above 0.
+
+`known_network` compares `/16` prefixes over 7 days, so both scenarios need a
+`/16` this peer never used. `<b>` is taken from 78 to 127, recorded in
+`/etc/openward-lab/used-networks` (root, `0600`) before use and never reused. A
+`/16` that overlaps a host address or route is skipped, default routes excepted,
+and the run is refused when none is left. The only host changes are the lab veth
+interfaces, their addresses and the connected routes that come with them.
+
+If a run is killed with SIGKILL, nothing is restored. Run `netns.sh down
+lab-admin` then `up` after `lab_admin_travel`; `lab_shared_key` refuses to start
+while an old clone exists and prints the commands that remove it. If your `sudo`
+asks for a password, it can ask again after the settle, before the restore.
+
+Leave 20 minutes between two lab-admin runs. The way back of
+`lab_admin_travel` is an endpoint change of its own, and it can count as a flap
+when the settle was cut short.
+
+Traces recorded under the old name `lab_stolen_key` were ordinary roaming: same
+device, same port, same `/16`. Their `real` label is wrong. Exclude them from any
+evaluation or relabel them `benign`.
+
+Limit: a stolen key used while its owner is offline looks identical to
+`lab_admin_travel`: new network, new port, no flap. These facts cannot separate
+the two.
+
 At the end of each scenario the script queries the Prometheus API at
 `http://localhost:9090/api/v1/query` (not the token-protected metrics endpoint)
 and requires a positive increase for the expected signal: `guest_to_all` for
 the guest scan, `openward_peer_endpoint_new_ip_total{peer="lab-admin"}` for the
-stolen-key run, and both rule counters for the selected Lot B scan. Every
+roam, travel and shared key runs, `openward_peer_endpoint_flaps_total` as well
+for the shared key run, and both rule counters for the selected Lot B scan. Every
 completed window is appended to
 `~/wardbell-runs/lab-windows.tsv` with columns `scenario`, `label`, `start` and
 `end` (ISO UTC), including windows whose verification fails.
@@ -498,17 +551,18 @@ number of repetitions modest and use `lab-windows.tsv` to exclude lab windows
 from any baseline analysis. With the placeholder settings and the lateral grey
 floor, the guest, gamer and employee scans are expected to reach grey through
 the lateral floor, the server mirror is expected to reach send_direct through
-the `isolation_breach` floor, and the stolen-key admin desktop signal reaches
+the `isolation_breach` floor, and the lab-admin new endpoint signal reaches
 grey through the `admin_desktop_new_endpoint` floor. Weights, thresholds and
 scales remain placeholders; no accuracy or security-detection guarantee is
 claimed.
 
-The scenarios use fixed labels: `real` for the scans, mirror and stolen-key
-runs, and `benign` for the idle run. The lab assumes that host forwarding is enabled
-and that UDP traffic from the `10.77.<n>.0/24` veth to the WireGuard listen port
+The scenarios use fixed labels: `real` for the scans, mirror and shared key
+runs, and `benign` for the idle, roam and travel runs. The lab assumes that host forwarding is enabled
+and that UDP traffic from the `10.77.<n>.0/24` and `10.<b>.1.0/24` veths to the WireGuard listen port
 is allowed by the host; those rules cannot be verified by these scripts without
 root on the lab host. After the runs, remove the namespaces with `netns.sh down`,
-optionally delete `/etc/openward-lab/used-*`, and delete the disposable peers in
+optionally delete `/etc/openward-lab/used-*` (only once lab-admin itself is
+deleted, or its old addresses and networks could be reused), and delete the disposable peers in
 the dashboard. Revoke `lab-server` before unmounting its namespace, as described
 above. Keep `lab-windows.tsv` if the traces are retained, so the same windows can
 be excluded from baseline analysis.
