@@ -1,9 +1,11 @@
-<h1 align="center">
-  <img src="docs/assets/openward-header.png" alt="OpenWard" width="720">
-</h1>
+<p align="center">
+  <img src="frontend/public/openward-mark-gradient.svg" alt="" width="96">
+</p>
+
+<h1 align="center">OpenWard</h1>
 
 <p align="center">
-  Zone-Based Zero Trust Network Access (ZTNA) built on WireGuard.
+  A self-hosted WireGuard gateway that puts every device in a zone and blocks the rest.
 </p>
 
 <p align="center">
@@ -13,69 +15,52 @@
   <img alt="go" src="https://img.shields.io/github/go-mod/go-version/SniksaX/OpenWard?color=00ADD8">
 </p>
 
-**[Latest release](https://github.com/SniksaX/OpenWard/releases/latest)** · [Changelog](CHANGELOG.md)
+On a plain WireGuard server, every connected device can usually reach every other one. A guest's phone can scan your NAS, and a compromised server can reach your laptop.
 
-## What's new in v0.8.0
-
-- Hardening: configurable API listen address, token version with a role read from the database on every request, `POST /api/logout`, login throttling, case-insensitive Bearer parsing and security headers on every response.
-- Host metrics (memory, load, CPU, disk, conntrack, NIC counters, service and WireGuard state) with alert rules and promtool tests.
-- Wardbell deterministic scoring and service in shadow mode; there is no AI verifier yet.
-- Fault-injection scripts for labeled `service_down`, `idle_control`, `manual_traffic` and `manual_endpoint_change` traces.
-- All existing JWTs are invalidated on upgrade; users must log in again.
+OpenWard gives each device an address in one of six zones and enforces what each zone can reach with `iptables` on the gateway. You manage devices from a web dashboard that only answers inside the VPN.
 
 <p align="center">
-  <img src="docs/assets/screenshots/dashboard.png" alt="Dashboard" width="100%">
+  <img src="docs/assets/screenshots/dashboard.png" alt="OpenWard dashboard listing devices with their zone and traffic" width="100%">
 </p>
 
-<p align="center">
-  <img src="docs/assets/screenshots/peers.png" alt="Peers" width="49%">
-  <img src="docs/assets/screenshots/deploy.png" alt="Deploy" width="49%">
-</p>
+## How it works
 
-<p align="center">
-  <img src="docs/assets/screenshots/add-device.png" alt="Add device" width="100%">
-</p>
+```mermaid
+flowchart LR
+  A[Admin laptop] --> G
+  E[Employee laptop] --> G
+  U[Guest phone] --> G
+  subgraph G [Gateway]
+    W[WireGuard + iptables zones]
+    B[Go API, SQLite, dashboard]
+    B -- writes wg0.conf --> W
+  end
+  G --> H[Hidden servers]
+  G --> S[Shared servers]
+```
 
-## Overview
+- One Go binary runs on the gateway, stores its state in SQLite and serves the dashboard.
+- It rewrites `/etc/wireguard/wg0.conf` from the database whenever a device is added or revoked.
+- Devices use the standard WireGuard app. There is no agent to install.
 
-Standard VPNs often provide "flat" networks  once a user connects, they can ping
-and access any other device on the network. **OpenWard fixes this.**
+## Zones
 
-Instead of a flat topology, OpenWard assigns every provisioned identity (peer) to
-a specific **Access Zone** based on its allocated IP address. Strict `iptables`
-firewall rules are enforced at the network interface level so devices can only
-communicate with authorized endpoints.
+| Zone | Addresses in `10.200.200.0/24` | Can reach inside the VPN |
+| :--- | :--- | :--- |
+| Admins | `.2` to `.15` | Everything |
+| Hidden servers | `.16` to `.49` | Other servers only |
+| Shared servers | `.50` to `.99` | Other servers only |
+| Employees | `.100` to `.149` | Shared servers |
+| Gamers | `.150` to `.199` | Other gamers |
+| Guests | `.200` to `.254` | Nothing |
 
-OpenWard is three parts:
+Servers can answer a user device but can never open a connection to one. If a server is compromised, it cannot use the VPN to reach your laptops and phones.
 
-1. **The WireGuard Gateway**  a Linux server running WireGuard and `iptables`
-   that routes and firewalls the traffic.
-2. **The Backend**  a Go API (`database/sql` + SQLite, `net/http`) that runs
-   **on the gateway**, owns `/etc/wireguard/wg0.conf` and regenerates it from the
-   database whenever peers change. No SSH orchestration, no agents.
-3. **The Frontend**  a Next.js dashboard exported as static files and served by
-   the Go binary from `SERVE_DIR`. One origin, no separate web server.
-
-## Access zones
-
-OpenWard uses a `/24` subnet (`10.200.200.0/24`), mathematically segmented into 6
-zones. The firewall rules act as a one-way mirror: humans can access servers (if
-permitted), but servers cannot initiate connections to humans (preventing
-malware/ransomware spread).
-
-| Zone | IP Range | Capacity | Network Privileges & Restrictions |
-| :--- | :--- | :--- | :--- |
-| **Admins** | `.2 - .15` | 14 | **Full Access.** Can access all servers and other devices. The API only accepts admin calls from this range. |
-| **Hidden Servers** | `.16 - .49` | 34 | **Isolated.** Accessible *only* by Admins. Cannot initiate outbound connections to any human devices. |
-| **Shared Servers** | `.50 - .99` | 50 | **Standard Access.** Accessible by Admins and Employees. Cannot initiate outbound connections to humans. |
-| **Employees** | `.100 - .149` | 50 | **Restricted.** Can access Shared Servers and the Internet. *Blocked* from reaching Admins, Hidden Servers, Guests, or other Employees. |
-| **Gamers** | `.150 - .199` | 50 | **Isolated Tier.** Can access the Internet and other Gamers. *Blocked* from Admins, Servers, Employees, and Guests. |
-| **Guests** | `.200 - .254` | 55 | **Internet Only.** Cannot initiate connections to *anything* inside the VPN subnet. |
+Zones cover traffic between devices. Services running on the gateway itself are protected by its own firewall, which the [setup guide](docs/setup.md) configures.
 
 ## Quick install
 
-Grab the latest Linux tarball (use `openward-linux-arm64` on ARM), verify it
-against the published checksums, and extract it:
+You need a Linux server with a public IP, WireGuard and `iptables`. Use `openward-linux-arm64` on ARM.
 
 ```bash
 cd /tmp
@@ -86,19 +71,53 @@ sudo install -d /opt/openward
 sudo tar -xzf openward-linux-amd64.tar.gz -C /opt/openward
 ```
 
-The archive extracts into `/opt/openward` (binary at `/opt/openward/openward`,
-built dashboard in `/opt/openward/dist`) together with `.env.example`, `LICENSE`,
-`README.md` and `CHANGELOG.md`. It never overwrites the database or `wg0.conf`.
-Continue with the [setup guide](docs/setup.md) to configure WireGuard, the
-environment and the first admin peer. If you prefer building from source, the
-setup guide covers `make dist` and the Go build as well.
+Then follow the [setup guide](docs/setup.md) for keys, the firewall and the first admin device.
+
+## Wardbell: alerts on unusual activity
+
+Wardbell is an optional service that reads OpenWard's Prometheus metrics every minute and scores the last 15 minutes. It looks for blocked connection attempts between zones, new addresses on admin computers, services going down and unusual traffic. The scoring is deterministic: there is no AI in it today.
+
+It runs in shadow mode, so it sends mail and never blocks anything.
+
+I test it by attacking my own setup. Disposable devices run in Linux network namespaces, and scripts make them misbehave against the real firewall:
+
+| Scenario | What Wardbell did |
+| :--- | :--- |
+| Guest scans the network | Warning on 19 of 19 checks |
+| Gamer probes blocked zones | Warning on 18 of 18 checks |
+| Employee probes blocked zones | Warning on 19 of 19 checks |
+| Server tries to reach user devices | Critical on 18 of 18 checks, mail after about 1 minute |
+| Same devices, idle | No mail |
+
+Read these numbers with care. Each scenario ran once with the current rules, the attacks are scripted, and the thresholds are not calibrated. On these noisy attacks, simple Prometheus threshold rules alerted just as fast. Wardbell has not been shown to detect more than they do.
+
+The first guest scan was missed: its score stayed below the alert threshold. That run led to the rule that catches it now. Details are in [docs/wardbell.md](docs/wardbell.md).
+
+## Should you use it?
+
+OpenWard fits a homelab or a small team that wants fixed, readable rules on one server it owns.
+
+Use [NetBird](https://netbird.io), [Tailscale](https://tailscale.com) or [Headscale](https://headscale.net) if you need direct device-to-device connections, single sign-on or custom access policies. OpenWard has none of these.
+
+Know these limits before you install it:
+
+- **Access follows the device, not the person.** Whoever holds a device's WireGuard key gets its zone. There is no SSO, no MFA and no device health check.
+- **Device keys are stored on the gateway.** OpenWard generates each device's private key and keeps its config in SQLite, unencrypted, until the device is revoked. Protect the database file and its backups.
+- **The gateway is a single point of failure.** All VPN traffic goes through it.
+- **Zones are fixed.** There is one `/24`, six zones, and no custom rules from the dashboard.
+- **No external security audit.** I run it every day on my own servers with a handful of devices.
 
 ## Documentation
 
-- [Setup](docs/setup.md)  gateway prerequisites, keys, environment and first admin peer.
-- [Operations](docs/operations.md)  how `wg0.conf` is generated, key coherence, upgrades and troubleshooting.
-- [Backend API](backend/README.md)  API-level detail for the Go service.
+- [Setup](docs/setup.md): install, keys, environment, first admin device, Docker, build from source
+- [Operations](docs/operations.md): upgrades, rollback, metrics, MCP server, attack lab
+- [Observability](docs/observability.md): Prometheus, Alertmanager and Grafana
+- [Wardbell](docs/wardbell.md): signals, scoring and measured results
+- [Backend](backend/README.md): Go service reference
+- [Changelog](CHANGELOG.md)
+
+Found a bug or a confusing step? [Open an issue](https://github.com/SniksaX/OpenWard/issues).
 
 ## License
 
-MIT  see [LICENSE](LICENSE).
+[MIT](LICENSE)
