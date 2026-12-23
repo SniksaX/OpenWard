@@ -1,6 +1,7 @@
 package services
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -28,11 +29,10 @@ func (s *PeerService) CreatePeer(req types.CreatePeer, passphrase string) (strin
 		return "", err
 	}
 
-	privateKey, err := wgtypes.GeneratePrivateKey()
+	publicKey, err := parseDevicePublicKey(req.PublicKey)
 	if err != nil {
-		return "", fmt.Errorf("failed to generate private key: %v", err)
+		return "", err
 	}
-	publicKey := privateKey.PublicKey()
 
 	dnsString := "1.1.1.1, 1.0.0.1"
 	if req.UseAdguard {
@@ -47,35 +47,22 @@ func (s *PeerService) CreatePeer(req types.CreatePeer, passphrase string) (strin
 	serverPublicKey := os.Getenv("WG_SERVER_PUBLIC_KEY")
 	serverEndpoint := os.Getenv("WG_SERVER_ENDPOINT")
 
-	newPeer, err := s.Repo.AllocateAndInsertPeer(req.NetworkRole, func(allocatedIP string) types.Peer {
-		clientConfig := fmt.Sprintf(`[Interface]
-PrivateKey = %s
-Address = %s/24
-DNS = %s
-
-[Peer]
-PublicKey = %s
-Endpoint = %s
-AllowedIPs = %s
-PersistentKeepalive = 25`, privateKey.String(), allocatedIP, dnsString, serverPublicKey, serverEndpoint, allowedIpsString)
-
+	newPeer, err := s.Repo.AllocateAndInsertPeer(req.NetworkRole, publicKey.String(), func(allocatedIP string) types.Peer {
 		return types.Peer{
 			UserID:        req.UserID,
 			Name:          req.Name,
 			IPAddress:     allocatedIP,
-			PublicKey:     publicKey.String(),
 			Status:        "active",
 			DeviceType:    req.DeviceType,
 			NetworkRole:   req.NetworkRole,
 			LastHandshake: 0,
 			TransferRX:    0,
 			TransferTX:    0,
-			ClientConfig:  clientConfig,
 			CreatedAt:     time.Now(),
 		}
 	})
 	if err != nil {
-		return "", fmt.Errorf("failed to allocate IP and save peer: %v", err)
+		return "", fmt.Errorf("failed to allocate IP and save peer: %w", err)
 	}
 
 	if os.Getenv("APP_ENV") == "dev" {
@@ -99,7 +86,41 @@ PersistentKeepalive = 25`, privateKey.String(), allocatedIP, dnsString, serverPu
 		fmt.Printf("Warning: Live peer added, but config sync failed: %v\n", err)
 	}
 
-	return newPeer.ClientConfig, nil
+	// The browser holds the private key and replaces the placeholder itself.
+	return fmt.Sprintf(`[Interface]
+PrivateKey = <PRIVATE_KEY>
+Address = %s/24
+DNS = %s
+
+[Peer]
+PublicKey = %s
+Endpoint = %s
+AllowedIPs = %s
+PersistentKeepalive = 25`, newPeer.IPAddress, dnsString, serverPublicKey, serverEndpoint, allowedIpsString), nil
+}
+
+// ErrInvalidPublicKey is returned when the device public key is refused.
+var ErrInvalidPublicKey = errors.New("public_key must be the base64 WireGuard public key of the device")
+
+// parseDevicePublicKey accepts only the canonical base64 form of 32 bytes that
+// are neither all zero nor the server public key.
+func parseDevicePublicKey(encoded string) (wgtypes.Key, error) {
+	raw, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil || len(raw) != wgtypes.KeyLen {
+		return wgtypes.Key{}, ErrInvalidPublicKey
+	}
+	key := wgtypes.Key(raw)
+	// The decoder skips line breaks, so only an exact round trip is canonical.
+	if key.String() != encoded || key == (wgtypes.Key{}) {
+		return wgtypes.Key{}, ErrInvalidPublicKey
+	}
+	if server, err := wgtypes.ParseKey(os.Getenv("WG_SERVER_PUBLIC_KEY")); err == nil && key == server {
+		return wgtypes.Key{}, ErrInvalidPublicKey
+	}
+	if private, err := wgtypes.ParseKey(os.Getenv("WG_SERVER_PRIVATE_KEY")); err == nil && key == private.PublicKey() {
+		return wgtypes.Key{}, ErrInvalidPublicKey
+	}
+	return key, nil
 }
 
 // peerNamePattern allows unicode letters, unicode numbers, space, dot,

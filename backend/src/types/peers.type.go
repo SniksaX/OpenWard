@@ -51,7 +51,6 @@ type Peer struct {
 	LastHandshake int64       `json:"last_handshake"`
 	TransferRX    uint64      `json:"transfer_rx"`
 	TransferTX    uint64      `json:"transfer_tx"`
-	ClientConfig  string      `json:"-"`
 	LastEndpoint  string      `json:"last_endpoint"`
 	AllowedIPs    string      `json:"allowed_ips"`
 	CreatedAt     time.Time   `json:"created_at"`
@@ -76,6 +75,7 @@ type ConfigurePeer struct {
 
 type CreatePeer struct {
 	Name        string      `json:"name"`
+	PublicKey   string      `json:"public_key"`
 	UserID      *int        `json:"user_id"`
 	Passphrase  string      `json:"passphrase"`
 	UseAdguard  bool        `json:"use_adguard"`

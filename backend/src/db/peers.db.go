@@ -9,6 +9,10 @@ import (
 	"time"
 )
 
+// ErrPublicKeyExists is returned when a peers row, revoked rows included,
+// already uses the public key.
+var ErrPublicKeyExists = errors.New("public_key is already used by another device")
+
 type PeersRepo struct {
 	db *sql.DB
 }
@@ -55,14 +59,14 @@ func (p *PeersRepo) AddPeer(peer types.Peer) error {
 	query := `
 		INSERT INTO peers (
 			user_id, name, ip_address, public_key, status, device_type,
-			network_role, last_handshake, transfer_rx, transfer_tx, client_config
+			network_role, last_handshake, transfer_rx, transfer_tx
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	_, err := p.db.Exec(query,
 		peer.UserID, peer.Name, peer.IPAddress, peer.PublicKey, peer.Status,
 		peer.DeviceType, peer.NetworkRole, peer.LastHandshake,
-		peer.TransferRX, peer.TransferTX, peer.ClientConfig)
+		peer.TransferRX, peer.TransferTX)
 
 	return err
 }
@@ -136,7 +140,9 @@ func (p *PeersRepo) GetAvailableIP(role types.NetworkRole) (string, error) {
 	return firstFreeIP(start, end, usedIPs, role)
 }
 
-func (p *PeersRepo) AllocateAndInsertPeer(role types.NetworkRole, build func(allocatedIP string) types.Peer) (types.Peer, error) {
+// AllocateAndInsertPeer checks that publicKey is unused, picks a free IP and
+// inserts the peer in one immediate transaction.
+func (p *PeersRepo) AllocateAndInsertPeer(role types.NetworkRole, publicKey string, build func(allocatedIP string) types.Peer) (types.Peer, error) {
 	ctx := context.Background()
 	conn, err := p.db.Conn(ctx)
 	if err != nil {
@@ -153,6 +159,14 @@ func (p *PeersRepo) AllocateAndInsertPeer(role types.NetworkRole, build func(all
 			_, _ = conn.ExecContext(ctx, "ROLLBACK")
 		}
 	}()
+
+	var exists bool
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM peers WHERE public_key = ?)`, publicKey).Scan(&exists); err != nil {
+		return types.Peer{}, err
+	}
+	if exists {
+		return types.Peer{}, ErrPublicKeyExists
+	}
 
 	start, end, err := roleOctetRange(role)
 	if err != nil {
@@ -176,16 +190,17 @@ func (p *PeersRepo) AllocateAndInsertPeer(role types.NetworkRole, build func(all
 
 	peer := build(allocatedIP)
 	peer.IPAddress = allocatedIP
+	peer.PublicKey = publicKey
 
 	_, err = conn.ExecContext(ctx, `
 		INSERT INTO peers (
 			user_id, name, ip_address, public_key, status, device_type,
-			network_role, last_handshake, transfer_rx, transfer_tx, client_config
+			network_role, last_handshake, transfer_rx, transfer_tx
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		peer.UserID, peer.Name, peer.IPAddress, peer.PublicKey, peer.Status,
 		peer.DeviceType, peer.NetworkRole, peer.LastHandshake,
-		peer.TransferRX, peer.TransferTX, peer.ClientConfig)
+		peer.TransferRX, peer.TransferTX)
 	if err != nil {
 		return types.Peer{}, err
 	}

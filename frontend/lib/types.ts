@@ -10,7 +10,7 @@ export type DeviceType = 'server' | 'mobile' | 'desktop'
 
 export type PeerStatus = 'online' | 'warning' | 'offline' | 'idle'
 
-/** Mirrors backend/src/types/peers.type.go Peer. ClientConfig is json:"-" so it is omitted. */
+/** Mirrors backend/src/types/peers.type.go Peer. */
 export interface Peer {
   id: number
   name: string
@@ -51,6 +51,7 @@ export interface LivePeerStats {
 /** Mirrors backend/src/types/peers.type.go CreatePeer. */
 export interface CreatePeerPayload {
   name: string
+  public_key: string
   user_id: number | null
   passphrase: string
   use_adguard: boolean
@@ -111,7 +112,8 @@ export interface PeersResponse {
 
 export interface CreatePeerResponse {
   message: string
-  client_config?: string
+  /** Holds <PRIVATE_KEY> in place of the key, see lib/wireguard-keys.ts. */
+  client_config: string
 }
 
 export interface PeerConfigResponse {
