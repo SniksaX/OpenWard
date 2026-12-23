@@ -90,12 +90,29 @@ Recommended one-time sequence:
    You will see a loud warning. This is the only supported way to reach
    `POST /api/login` and `POST /api/createPeer` from outside the tunnel.
 3. Log in, deploy a peer with network role `admin` (that lands in
-   `10.200.200.2`–`.15`). Import the client config and bring the tunnel up.
+   `10.200.200.2`–`.15`). Save the client config, which is shown once, import it
+   and bring the tunnel up.
 4. Unset `ALLOW_INSECURE_LOCAL` and `APP_ENV=dev`. Restart. Further API calls
    must come from that admin peer's VPN address.
 5. Remove `ADMIN_PASSWORD` from the environment after the user exists.
 
 Do not leave `ALLOW_INSECURE_LOCAL=true` on a public address.
+
+### Creating a peer over the API
+
+`POST /api/createPeer` requires `public_key`: the base64 WireGuard public key of
+the device, created by the caller. The server never sees a device private key.
+
+- 400: the key is missing, not canonical base64 of 32 bytes, all zero, or the
+  server's own key.
+- 409: a peer already uses the key, revoked peers included.
+- 201: `client_config` holds the line `PrivateKey = <PRIVATE_KEY>`. The caller
+  replaces the placeholder. The config is not stored and cannot be read again.
+
+The `peers.client_config` column is unused and stays `NULL`. It is kept so an
+older binary still works after a rollback. At startup the server clears any
+value left by an earlier release, then rewrites the database file and empties
+the WAL.
 
 ### Docker
 

@@ -55,15 +55,17 @@ func TestMCPEndToEnd(t *testing.T) {
 		t.Fatalf("peers CreateTable: %v", err)
 	}
 	if err := app.Peers.AddPeer(types.Peer{
-		Name:         "alpha",
-		IPAddress:    "10.200.200.2",
-		PublicKey:    "pk-alpha",
-		Status:       "active",
-		DeviceType:   types.Desktop,
-		NetworkRole:  types.RoleAdmin,
-		ClientConfig: "[Interface]\nPrivateKey = " + sentinelPrivateKey + "\n",
+		Name:        "alpha",
+		IPAddress:   "10.200.200.2",
+		PublicKey:   "pk-alpha",
+		Status:      "active",
+		DeviceType:  types.Desktop,
+		NetworkRole: types.RoleAdmin,
 	}); err != nil {
 		t.Fatalf("AddPeer: %v", err)
+	}
+	if _, err := app.SQL.Exec(`UPDATE peers SET client_config = ?`, "[Interface]\nPrivateKey = "+sentinelPrivateKey+"\n"); err != nil {
+		t.Fatalf("store sentinel config: %v", err)
 	}
 
 	deps := healthyDeps()

@@ -68,7 +68,6 @@ func (api *TypeRouter) RegisterRouter() {
 	}
 	api.RouterMux.HandleFunc("GET /metrics", metricsRoute)
 	api.RouterMux.HandleFunc("GET /api/healthCheck", instrument("/api/healthCheck", controllers.HealthCheck))
-	api.RouterMux.HandleFunc("GET /api/peers/{publicKey}/config", instrument("/api/peers/{publicKey}/config", middlewares.RequireAdminIP(middlewares.RequireAuth(api.DB.Users, middlewares.RequireRole("admin", peersController.GetPeerConfig)))))
 	api.RouterMux.HandleFunc("POST /api/createPeer", instrument("/api/createPeer", middlewares.RequireAdminIP(middlewares.RequireAuth(api.DB.Users, middlewares.RequireRole("admin", peersController.CreatePeer)))))
 	api.RouterMux.HandleFunc("POST /api/streamToken", instrument("/api/streamToken", middlewares.RequireAdminIP(middlewares.RequireAuth(api.DB.Users, middlewares.IssueStreamToken(streamTokens)))))
 	// streamStats is deliberately not instrumented: the SSE handler needs the
@@ -115,6 +114,11 @@ func staticPath(urlPath string) string {
 }
 
 func (api *TypeRouter) serveFrontend(w http.ResponseWriter, r *http.Request) {
+	// An unknown API route is a 404, not the dashboard page.
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		http.NotFound(w, r)
+		return
+	}
 	root := ServeDir()
 	localPath := staticPath(r.URL.Path)
 	if localPath == "" {

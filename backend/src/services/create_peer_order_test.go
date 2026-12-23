@@ -39,12 +39,22 @@ func setupPeerService(t *testing.T) (*PeerService, *sql.DB) {
 	return NewPeerService(app.Peers), app.SQL
 }
 
+func newDeviceKey(t *testing.T) string {
+	t.Helper()
+	key, err := wgtypes.GeneratePrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key.PublicKey().String()
+}
+
 func TestCreatePeerRollsBackDBWhenKernelApplyFails(t *testing.T) {
 	t.Setenv("APP_ENV", "production")
 	svc, _ := setupPeerService(t)
 
 	_, err := svc.CreatePeer(types.CreatePeer{
 		Name:        "orphan-check",
+		PublicKey:   newDeviceKey(t),
 		DeviceType:  types.Desktop,
 		NetworkRole: types.RoleGuest,
 	}, "")
@@ -114,14 +124,16 @@ func TestRevokePeerNullsClientConfig(t *testing.T) {
 	}
 	pub := key.PublicKey().String()
 	if err := svc.Repo.AddPeer(types.Peer{
-		Name:         "has-secret",
-		IPAddress:    "10.200.200.200",
-		PublicKey:    pub,
-		Status:       "active",
-		DeviceType:   types.Desktop,
-		NetworkRole:  types.RoleGuest,
-		ClientConfig: "[Interface]\nPrivateKey = SECRETKEY",
+		Name:        "has-secret",
+		IPAddress:   "10.200.200.200",
+		PublicKey:   pub,
+		Status:      "active",
+		DeviceType:  types.Desktop,
+		NetworkRole: types.RoleGuest,
 	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlDB.Exec(`UPDATE peers SET client_config = ?`, "[Interface]\nPrivateKey = SECRETKEY"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -135,11 +147,6 @@ func TestRevokePeerNullsClientConfig(t *testing.T) {
 	}
 	if cfg.Valid {
 		t.Fatalf("client_config still set: %q", cfg.String)
-	}
-
-	_, err = svc.GetPeerConfigString(pub)
-	if err == nil || !strings.Contains(err.Error(), "no config was stored") {
-		t.Fatalf("expected no config stored error, got %v", err)
 	}
 }
 
@@ -163,9 +170,9 @@ func TestCreatePeerValidationRejectsBeforeWrite(t *testing.T) {
 		}
 	}
 
-	assertRejected(types.CreatePeer{Name: "", DeviceType: types.Desktop, NetworkRole: types.RoleGuest})
-	assertRejected(types.CreatePeer{Name: strings.Repeat("a", 101), DeviceType: types.Desktop, NetworkRole: types.RoleGuest})
-	assertRejected(types.CreatePeer{Name: "ok", DeviceType: types.Desktop, NetworkRole: "bogus"})
+	assertRejected(types.CreatePeer{PublicKey: newDeviceKey(t), Name: "", DeviceType: types.Desktop, NetworkRole: types.RoleGuest})
+	assertRejected(types.CreatePeer{PublicKey: newDeviceKey(t), Name: strings.Repeat("a", 101), DeviceType: types.Desktop, NetworkRole: types.RoleGuest})
+	assertRejected(types.CreatePeer{PublicKey: newDeviceKey(t), Name: "ok", DeviceType: types.Desktop, NetworkRole: "bogus"})
 }
 
 func TestCreateAndRevokeWritePeerEvents(t *testing.T) {
@@ -175,6 +182,7 @@ func TestCreateAndRevokeWritePeerEvents(t *testing.T) {
 
 	cfg, err := svc.CreatePeer(types.CreatePeer{
 		Name:        "evt-peer",
+		PublicKey:   newDeviceKey(t),
 		DeviceType:  types.Desktop,
 		NetworkRole: types.RoleGuest,
 	}, "")
@@ -213,6 +221,7 @@ func TestAddPeerEventFailureDoesNotFailCreateOrRevoke(t *testing.T) {
 
 	cfg, err := svc.CreatePeer(types.CreatePeer{
 		Name:        "event-fail",
+		PublicKey:   newDeviceKey(t),
 		DeviceType:  types.Desktop,
 		NetworkRole: types.RoleGuest,
 	}, "")

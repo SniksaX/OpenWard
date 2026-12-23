@@ -119,6 +119,28 @@ Upgrading from a release before 0.8.0 adds the `users.token_version` column at
 startup and invalidates every existing dashboard session: all users must log in
 again. Rolling back to an older binary keeps working with the new column.
 
+#### Upgrading to browser-created device keys
+
+Releases up to 0.8.0 stored each device config, private key included, in the
+database. The first start of a newer release erases them:
+
+- **It cannot be undone.** Existing configs can no longer be downloaded from the
+  dashboard. If you need a copy, export it before upgrading. A device that loses
+  its config must be revoked and created again.
+- **Connected devices keep working.** Peers, `wg0.conf` and live tunnels do not
+  change.
+- **Older backups still contain the keys.** This includes the backup from step 1.
+  Once the upgrade is verified, delete every backup made before it, or revoke and
+  recreate those devices.
+- The database file is rewritten once, so keep free disk space of about twice its
+  size and close other programs that use it. If the erase fails, OpenWard does not
+  start and logs the failed step; fix the cause and start it again.
+- Rolling back the binary works, but restoring the older database brings the
+  stored keys back until the next upgrade.
+
+Scripts that call `POST /api/createPeer` must now send `public_key`, see
+[`backend/README.md`](../backend/README.md).
+
 ### 4. Roll back
 
 ```bash
@@ -387,7 +409,8 @@ scenarios with `lab-admin` only.
   `employee`, and `lab-server` with zone `shared_server`, all with device type
   `desktop`. Create only the Lot B peers when running Lot B. `lab-server` is in
   an always-on zone; see the Lot B constraint below before unmounting it.
-- Copy each peer config used from the dashboard to `/etc/openward-lab/<peer>.conf`,
+- Save each peer config when you create the peer, the dashboard shows it only
+  once, and copy it to `/etc/openward-lab/<peer>.conf`,
   owned by root with mode `0600`. Treat the private keys as secrets; never paste
   them into a shell history, an issue or a document. The scripts never print the
   private key.

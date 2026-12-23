@@ -6,7 +6,6 @@ import type {
   LoginResponse,
   MappedPeer,
   Peer,
-  PeerConfigResponse,
   PeersResponse,
   SettingKey,
   SettingsResponse,
@@ -98,9 +97,6 @@ export const api = {
 
   getPeers: () =>
     fetchWrapper<PeersResponse>('/api/peers', { method: 'GET' }),
-
-  getPeerConfig: (publicKey: string) =>
-    fetchWrapper<PeerConfigResponse>(`/api/peers/${encodeURIComponent(publicKey)}/config`, { method: 'GET' }),
 
   revokePeer: (publicKey: string) =>
     fetchWrapper<{ message: string }>(`/api/peers/${encodeURIComponent(publicKey)}`, { method: 'DELETE' }),

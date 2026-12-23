@@ -30,10 +30,9 @@ func TestAllocateAndInsertPeerNoDuplicateIPs(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, err := repo.AllocateAndInsertPeer(types.RoleGuest, func(ip string) types.Peer {
+			_, err := repo.AllocateAndInsertPeer(types.RoleGuest, fmt.Sprintf("pk-%02d-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", i), func(ip string) types.Peer {
 				return types.Peer{
 					Name:        fmt.Sprintf("p-%d", i),
-					PublicKey:   fmt.Sprintf("pk-%02d-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", i),
 					Status:      "active",
 					DeviceType:  types.Desktop,
 					NetworkRole: types.RoleGuest,

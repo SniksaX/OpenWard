@@ -2,12 +2,14 @@ package controllers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"strconv"
 	"time"
 
+	"openward/src/db"
 	"openward/src/services"
 	"openward/src/types"
 	"openward/src/utils"
@@ -64,7 +66,14 @@ func (c *PeersController) CreatePeer(w http.ResponseWriter, r *http.Request) {
 
 	clientConfig, err := c.Service.CreatePeer(req, req.Passphrase)
 	if err != nil {
-		utils.WriteJson(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		status := http.StatusInternalServerError
+		switch {
+		case errors.Is(err, services.ErrInvalidPublicKey):
+			status = http.StatusBadRequest
+		case errors.Is(err, db.ErrPublicKeyExists):
+			status = http.StatusConflict
+		}
+		utils.WriteJson(w, status, map[string]string{"error": err.Error()})
 		return
 	}
 
@@ -178,22 +187,4 @@ func (c *PeersController) GetUserPeers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	utils.WriteJson(w, http.StatusOK, map[string]any{"peers": c.mergeLiveStats(peers)})
-}
-
-func (c *PeersController) GetPeerConfig(w http.ResponseWriter, r *http.Request) {
-	publicKey := r.PathValue("publicKey")
-	if publicKey == "" {
-		utils.WriteError(w, http.StatusBadRequest, "Public key is required")
-		return
-	}
-
-	configString, err := c.Service.GetPeerConfigString(publicKey)
-	if err != nil {
-		utils.WriteError(w, http.StatusNotFound, err.Error())
-		return
-	}
-
-	utils.WriteJson(w, http.StatusOK, map[string]string{
-		"config": configString,
-	})
 }

@@ -61,6 +61,9 @@ func main() {
 	if err := myDB.Peers.CreateTable(); err != nil {
 		log.Fatalf("Could not create peers table: %v", err)
 	}
+	if err := myDB.Peers.PurgeClientConfigs(); err != nil {
+		log.Fatalf("Could not remove stored device configs: %v", err)
+	}
 	if err := myDB.EndpointIPs.CreateTable(); err != nil {
 		log.Fatalf("Could not create peer endpoint IPs table: %v", err)
 	}

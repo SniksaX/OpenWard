@@ -1,7 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { useRouter } from 'next/navigation'
+import { useState, useEffect, useRef } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { motion } from 'framer-motion'
 import { Rocket, ArrowLeft, Terminal } from 'lucide-react'
@@ -9,6 +8,7 @@ import { CyberPanel, CyberPanelHeader, CyberInput, CyberSelect, CyberToggle, Cyb
 import Link from 'next/link'
 import { api } from '@/lib/api'
 import { getJwtUserId } from '@/lib/auth'
+import { generateKeyPair, insertPrivateKey } from '@/lib/wireguard-keys'
 import type { DeviceType, NetworkRole, User } from '@/lib/types'
 
 const roleOptions: { value: NetworkRole; label: string }[] = [
@@ -26,6 +26,8 @@ const hardwareOptions: { value: DeviceType; label: string }[] = [
   { value: 'mobile', label: 'MOBILE' }
 ]
 
+const LEAVE_WARNING = 'This config is shown only once. If you have not saved it, the device must be revoked and created again. Leave anyway?'
+
 interface DeployForm {
   userId: number | null
   identifier: string
@@ -36,11 +38,11 @@ interface DeployForm {
 }
 
 export default function DeployPage() {
-  const router = useRouter()
   const [isDeploying, setIsDeploying] = useState(false)
   const [users, setUsers] = useState<User[]>([])
   const [generatedConfig, setGeneratedConfig] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const outputRef = useRef<HTMLDivElement>(null)
   const [formData, setFormData] = useState<DeployForm>({
     userId: null,
     identifier: '',
@@ -66,6 +68,46 @@ export default function DeployPage() {
     fetchUsers()
   }, [])
 
+  // The config exists only in this component, so every way out asks first:
+  // closing or reloading, links and buttons outside the output, and Back.
+  useEffect(() => {
+    if (!generatedConfig) return
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    const onClick = (e: MouseEvent) => {
+      const control = e.target instanceof Element ? e.target.closest('a, button') : null
+      if (!control || outputRef.current?.contains(control)) return
+      if (control instanceof HTMLAnchorElement && control.target === '_blank') return
+      if (!window.confirm(LEAVE_WARNING)) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    }
+    // An extra history entry absorbs Back, which then returns to an empty form.
+    const addHistoryEntry = () => window.history.pushState(window.history.state, '', window.location.href)
+    const onPopState = () => {
+      if (window.confirm(LEAVE_WARNING)) {
+        setGeneratedConfig(null)
+        setFormData((prev) => ({ ...prev, identifier: '', userId: null }))
+      } else {
+        addHistoryEntry()
+      }
+    }
+
+    addHistoryEntry()
+    window.addEventListener('beforeunload', onBeforeUnload)
+    window.addEventListener('popstate', onPopState)
+    document.addEventListener('click', onClick, true)
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload)
+      window.removeEventListener('popstate', onPopState)
+      document.removeEventListener('click', onClick, true)
+    }
+  }, [generatedConfig])
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (formData.userId == null) {
@@ -76,8 +118,10 @@ export default function DeployPage() {
     setError('')
 
     try {
+      const { privateKey, publicKey } = generateKeyPair()
       const res = await api.createPeer({
         name: formData.identifier,
+        public_key: publicKey,
         user_id: formData.userId,
         device_type: formData.hardware,
         network_role: formData.role,
@@ -86,20 +130,24 @@ export default function DeployPage() {
         passphrase: 'auto-generated'
       })
 
-      if (res.client_config) {
-        setGeneratedConfig(res.client_config)
-      } else {
-        router.push('/dashboard')
+      try {
+        setGeneratedConfig(insertPrivateKey(res.client_config, privateKey))
+      } catch (err: unknown) {
+        const reason = err instanceof Error ? err.message : 'unknown error'
+        throw new Error(`The device was created but its config cannot be used: ${reason}. Revoke the device and try again.`)
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Deployment Failed')
+    } finally {
       setIsDeploying(false)
     }
   }
 
   if (generatedConfig) {
+    // The key forces a new element: motion.div does not attach a ref that
+    // appears on an element it reuses.
     return (
-      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="p-6 max-w-4xl mx-auto">
+      <motion.div key="output" ref={outputRef} initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="p-6 max-w-4xl mx-auto">
         <div className="mb-8 flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-mono uppercase tracking-tighter text-foreground flex items-center gap-3">
@@ -107,6 +155,9 @@ export default function DeployPage() {
               [+] NODE_DEPLOYMENT_SUCCESSFUL
             </h1>
             <p className="text-sm text-muted-foreground mt-1">Provide this configuration to the operator.</p>
+            <p className="text-sm text-warning mt-1">
+              Save it now: it is shown only once. The private key was created in this browser and the gateway never receives it.
+            </p>
           </div>
         </div>
 
@@ -131,6 +182,7 @@ export default function DeployPage() {
                   a.href = url
                   a.download = `${formData.identifier.replace(/\s+/g, '_')}_wg0.conf`
                   a.click()
+                  window.URL.revokeObjectURL(url)
                 }}
                 className="w-full"
               >
@@ -147,10 +199,7 @@ export default function DeployPage() {
               </p>
               <CyberButton
                 className="w-full mt-2"
-                onClick={() => {
-                  setGeneratedConfig(null)
-                  setFormData({ ...formData, identifier: '', userId: null })
-                }}
+                onClick={() => window.history.back()}
               >
                 DEPLOY ANOTHER NODE
               </CyberButton>

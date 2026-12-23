@@ -105,7 +105,7 @@ func TestMetricsRouteLabelUsesMuxPattern(t *testing.T) {
 	router := newMetricsRouter(t)
 
 	const publicKey = "pk-SECRET-PUBLIC-KEY-1234"
-	req := httptest.NewRequest(http.MethodGet, "/api/peers/"+publicKey+"/config", nil)
+	req := httptest.NewRequest(http.MethodDelete, "/api/peers/"+publicKey, nil)
 	req.RemoteAddr = "10.200.200.5:1234"
 	rec := httptest.NewRecorder()
 	router.RouterMux.ServeHTTP(rec, req)
@@ -122,7 +122,7 @@ func TestMetricsRouteLabelUsesMuxPattern(t *testing.T) {
 	if strings.Contains(body, publicKey) {
 		t.Fatalf("metrics body leaks the raw public key path:\n%s", body)
 	}
-	if !strings.Contains(body, `route="/api/peers/{publicKey}/config"`) {
+	if !strings.Contains(body, `route="/api/peers/{publicKey}"`) {
 		t.Fatalf("metrics body lacks the mux pattern route label:\n%s", body)
 	}
 	if !strings.Contains(body, `code="401"`) {
