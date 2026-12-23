@@ -1,11 +1,15 @@
 # Wardbell
 
-Wardbell is the last guard before an alert reaches my phone. It watches OpenWard's own data, scores anything unusual, and asks an AI to separate real incidents from background noise before sending an email.
+Wardbell is the last guard before an alert reaches my phone. It watches OpenWard's own data, scores anything unusual with fixed, deterministic rules, and sends an email when something looks wrong.
 
-Status: design draft. Nothing in this document has been measured yet. Every
-weight, threshold and formula constant below is a placeholder that will be set
-from fault-injection runs. Synthetic test traces are labeled synthetic and are
-not measurements.
+Status: Wardbell is deterministic and runs in shadow mode: it sends mail and never
+blocks anything. It has no AI verifier today. The verifier described in sections
+2, 3 and 6 is a design with a tested contract, not a running feature.
+
+Measured so far: the first real traces and one run of each attack lab scenario,
+both in section 7. Every weight, threshold and formula constant below is still an
+uncalibrated placeholder. Synthetic test traces are labeled synthetic and are not
+measurements.
 
 ## 1. Why
 
@@ -69,7 +73,7 @@ future trace input, as noted.
 |---|---|---|---|
 | `isolation_breach` | `mirror_drop_server_to_admin`, `mirror_drop_server_to_humans` | `openward_firewall_drops_total{signal="mirror",rule=...}` | A legitimate server never starts a connection toward a user device. |
 | `lateral` | `lateral_drop_guest_to_all`, `lateral_drop_gamer_to_internal`, `lateral_drop_gamer_to_guest`, `lateral_drop_employee_to_servers`, `lateral_drop_employee_to_humans` | `openward_firewall_drops_total{signal="lateral",rule=...}` | A scan or probe from a user device. |
-| `identity` | `endpoint_changes`, `new_endpoint`, `admin_desktop_new_endpoint`, `young_peer` | `openward_peer_endpoint_changes_total` (IP changes only); `openward_peer_endpoint_new_ip_total` (new IPs for `new_endpoint`; new IPs with `zone="admin"` and `device_type=~"desktop|unknown"` for `admin_desktop_new_endpoint`); `openward_peer_endpoint_info`; `young_peer` has no metric yet | Possible stolen key. |
+| `identity` | `endpoint_changes`, `new_endpoint`, `admin_desktop_new_endpoint`, `young_peer` | `openward_peer_endpoint_changes_total` (IP changes only); `openward_peer_endpoint_new_ip_total` (new IPs for `new_endpoint`; new IPs with `zone="admin"` and `device_type=~"desktop|unknown"` for `admin_desktop_new_endpoint`); `openward_peer_endpoint_info`; `openward_peer_age_seconds` for `young_peer` | Possible stolen key. |
 | `data_movement` | `rx_spike`, `tx_spike` | `openward_peer_receive_bytes_total`, `openward_peer_transmit_bytes_total` | Exfiltration or a large legitimate transfer. |
 | `availability` | `wireguard_scrape_failure`, `firewall_scrape_failure`, `always_on_silent`, `service_down`, `config_sync_failure`, `peer_db_kernel_mismatch` | `openward_wireguard_scrape_success`, `openward_firewall_scrape_success`, `openward_peer_always_on` with handshake age, `openward_service_up`, `openward_wg_config_sync_success`, `openward_wg_peers_db_active` and `openward_wg_peers_kernel` | Tunnel, service or configuration failure. |
 | `host_stress` | `memory_available_low`, `load_high`, `disk_used_high`, `conntrack_high`, `fds_high` | the `openward_host_*` metrics | Host resource pressure as context. |
@@ -214,7 +218,7 @@ floor family, otherwise the top-score family), list only peer refs from
 contributing families, and add `confidence_partial=true` when the history was
 partial. The
 confidence constants (300 s, 4, 12, 3 and weights 0.3/0.2/0.2/0.3) are
-placeholders; calibrate them from recorded traces in v0.9.0.
+placeholders; calibrate them from recorded traces.
 
 Repeated observations of the same signal ID are allowed and are summed for that
 signal ID. Each observation is scored with its own `Value`, `BaselineMedian`,
@@ -385,9 +389,9 @@ so scores are lower and thresholds should not be trusted until then.
 
 If the history query fails, returns no data, or yields no usable windows, `N` is
 0 and the output is marked `uncalibrated`. Floor signals (all `isolation_breach`
-signals and the availability floor signals) use the placeholder
-`idf_floor_uncalibrated` (1.0) so an isolation breach or outage still sends
-through its floor; other families score 0 and ignore. The `uncalibrated` flag is
+and `lateral` signals, the availability floor signals and
+`admin_desktop_new_endpoint`) use the placeholder `idf_floor_uncalibrated` (1.0)
+so they still alert through their floor; other signals score 0. The `uncalibrated` flag is
 in the output, the alert annotation and the deterministic summary. This keeps
 zero or unavailable history from silencing the floor signals while keeping other
 families quiet.
@@ -417,6 +421,9 @@ devices are on; desktop, mobile, laptop, admin workstations and unknown are not)
 is a placeholder assumption. Synthetic trace labels are constructed, not measured.
 
 ## 6. AI verifier
+
+Not running today and not planned for now (see section 9). This section describes
+the contract and gate that exist in the code.
 
 Only middle-band candidates reach the verifier, and only after the deterministic
 score. The verifier cannot raise or lower severity.
@@ -524,25 +531,60 @@ mobile new IPs stay in the aggregate `new_endpoint` without a floor.
 Weights, thresholds and scales remain placeholders; no accuracy, precision or
 AI contribution is claimed.
 
-### Lab d'attaques: premiers resultats
+### Attack lab results
 
-The disposable lab peers produced these real traces (no peer names or IPs):
+All runs are scripted on our own disposable lab peers, one run per scenario:
+
+| Scenario | Label | Result | Max score | Firewall drops |
+|---|---|---|---|---|
+| Guest scan | real | grey 19 of 19 | 10.17 | 9613 |
+| Gamer lateral | real | grey 18 of 18 | 19.55 | 6487 + 2331 |
+| Employee lateral | real | grey 19 of 19 | 13.36 | 2068 + 6820 |
+| Server mirror | real | send_direct 18 of 18 | 22.67 | 747 + 8265 |
+| Idle, lot B peers | benign | ignore 18 of 18, no mail | 6.64 | none |
+| Admin roaming | benign | grey 15 of 19 | 7.62 | none |
+| Admin travel | benign | grey 14 of 19 | 7.65 | none |
+| Shared admin key | real | grey 15 of 19 | 7.44 | none |
+
+How to read them:
+
+- The bands come from the floors. No score reached `send_direct` (40), and only
+  the gamer and server mirror runs passed the `grey` threshold (15).
+- The gamer score includes an unrelated mobile peer that was roaming.
+- The gamer and employee runs were too close together, so their alerts merged
+  into one episode.
+- The server mirror mail left about 1 minute after the scenario started.
+- Simple Prometheus threshold rules alerted as fast on the lateral and mirror
+  scenarios. No better detection is claimed.
+- Roaming and travel alert by design: a new IP on an admin computer always
+  warns.
+- Shared key: up to 5 flaps in the window. 13 of the 15 `grey` evaluations showed
+  a known network and port, so `flaps` must be read before the `known_*` facts.
+  The first one showed a new network and 0 flaps, exactly like travel.
+- A stolen key used while its owner is offline cannot be told apart from travel.
+- After lot B, the service ran about 48 hours with real devices connected: about
+  2800 evaluations, no alert. That traffic was not independently verified as
+  benign.
+
+First results, recorded before the lateral floor existed:
 
 - Idle control with the lab peers: 19 `ignore` ticks, maximum score 1.72, no
   mail.
-- Guest scan: 9571 real `guest_to_all` drops in 240 seconds; the lateral signal
-  saturates at `x = 1`, but the maximum score was 10.92, still `ignore` before
-  this change. The lateral family alone is capped at `20 * 1 / 2.2 = 9.09`,
-  below `ignore_below` (15), which is why the lateral family now has a `grey`
-  floor at `x_f > 0.5`.
-- Stolen key: `grey` for 15 ticks through the existing identity floor; the
-  maximum score was 8.78, which would be `ignore` without that floor.
+- Guest scan: 9571 real `guest_to_all` drops in 240 seconds. The lateral signal
+  saturated at `x = 1`, but the maximum score was 10.92, so the scan was
+  `ignore`. The lateral family alone is capped at `20 * 1 / 2.2 = 9.09` for one
+  rule, below `ignore_below` (15), which is why the family now has a `grey` floor
+  at `x_f > 0.5`.
+- Admin roaming, `benign`: `grey` for 15 ticks through the identity floor,
+  maximum score 8.78. This run was first published as "Stolen key" with the label
+  `real`. That was wrong: it was the same device getting a new IP on the same
+  network.
 
 Limits: these are scripted attacks on our own disposable lab peers, not real
-attackers. `host_stress` during the scan is an artifact because the attacking
-tool runs on the host. Drop counters are not attributed per peer, so `offenders`
-cannot name the source of a lateral drop. No benign lateral drop has been
-observed yet and the false-positive rate is unknown, which is why this is a
+attackers. `host_stress` during the first guest scan is an artifact because the
+attacking tool runs on the host. Drop counters are not attributed per peer, so
+`offenders` cannot name the source of a lateral drop. No benign lateral drop has
+been observed yet and the false-positive rate is unknown, which is why this is a
 `grey` floor and not `send_direct`. The first IP of a new peer is never counted
 as a new endpoint IP by the endpoint tracker; this is intentional.
 
@@ -570,9 +612,9 @@ is recorded in `grey` with the lateral floor and is no longer a known gap
 (synthetic only); `stolen_key_new_endpoint` remains the only synthetic known
 gap.
 
-Lateral and isolation scenarios cannot be recorded with the current fault
-injection scripts until a server peer exists: the mirror-drop and lateral-drop
-scenarios are not implemented because there is no server peer in the topology.
+Lateral and mirror drops are recorded by the attack lab, which has its own server
+peer; the results are above. Each scenario has one run with the current rules, so
+the variation between runs is unknown.
 The known-gap list is printed at the end of every replay report.
 
 The synthetic trace format is JSON Lines, one record per scenario with
@@ -676,11 +718,14 @@ Limitations:
 | v0.7.0 | Firewall drop counters and an endpoint change counter; `METRICS_TOKEN` bearer auth for `/metrics` in addition to the admin-zone source check; Docker Compose stack with Prometheus, Alertmanager and Grafana on host networking with loopback-only listeners; alert rules for all five signals with thresholds still placeholders. Rules are matched by source and destination range, so `wg0.conf` generation is unchanged. No AI. |
 | v0.7.1 | Observability fixes: removed `no-new-privileges` after container exec failures, made the rendered Alertmanager config readable by the container user, added `--check-running`, a runtime smoke test and a secrets bootstrap script. |
 | v0.7.2 | VPN opt-in for the three dashboards, admin-only dashboard links, `scripts/observability.sh`, and the corresponding docs and checks. |
-| Now (wardbell/service-phase3) | Implemented: restricted availability floor, per-family sleeping-laptop counts, per-observation scoring with deterministic order, baseline windows computed from the service window and capped by job-scoped Prometheus history, uncalibrated idf floor for floor signals, maintenance end time, peer age metric, `wardbell:always_on_silent` and `wardbell:young_peer` recording rules; Wardbell service (`serve`, `once`), embedded PromQL query config, Alertmanager posting, dedup and resolve, fail-open self-failure alert, duplicate-key rejection, `active` mode gated on a real verifier, package docs and deployment docs. |
-| Still missing | The verifier model call, provider budget, prompt and shadow logging; suppression (no verifier exists); real fault-injection scripts and recorded real traces; SSH auth log metrics; per-peer firewall drops; any evaluation or fine-tuning; a per-family sleeping-laptop data source for the service. |
 | v0.8.0 | API hardening (configurable listen address, token version and DB-backed role check, login throttling, Bearer parsing, security headers), host metrics and alert rules, the deterministic scorer and Wardbell service in shadow mode with a noop verifier, and fault-injection scripts. No AI verifier. |
-| v0.9.0 | Recorded real traces, model evaluation (prompted and fine-tuned) against the deterministic scorer, and threshold calibration from the recorded traces. |
-| Later | AI verifier in shadow mode on the gateway, evaluation of the three systems, fine-tuning if needed. |
+| v0.9.0 | Attack lab with recorded real traces, floors for lateral drops and new admin computer IPs, alert fixes (firing lifetime, resolve on key change, decisive family, offenders), identity facts, browser-created device keys. No AI verifier. |
+| Now | Implemented: the deterministic scorer with four floors, the service (`serve`, `once`) in shadow mode with a noop verifier, Alertmanager posting with dedup, resolve and fail-open self-failure alerts, `offenders` and `facts` in the mail, families, signals and identity facts in the decision log, the attack lab scenarios of lots A, B and C, and the synthetic replay and dataset generator. |
+| Still missing | Calibrated weights and thresholds; repeated lab runs (each scenario has one run with the current rules); an independently verified benign baseline; per-peer firewall drops; SSH auth log metrics; a per-family sleeping-laptop data source for the service; a verifier, and with it suppression and `active` mode. |
+| Later | Calibration of weights and thresholds from recorded traces, and any model evaluation against the deterministic scorer. |
+
+No LLM verifier is planned for now, because the identity facts and simple rules
+cover the recorded cases. This was not tested against a model.
 
 ## 10. Open questions
 
@@ -768,9 +813,9 @@ change service state, does not call `sudo`, and uses only `journalctl` and the
 Prometheus API. `--settle` sets the recorded settle and `collect_until` is
 `end + settle` (default 0).
 
-Mirror-drop and lateral-drop scenarios are not implemented: there is no server
-peer in the topology to originate a server-to-user mirror drop or a lateral
-scan, so those families cannot be injected with the current setup.
+Lateral-drop, mirror-drop and identity scenarios are in
+`scripts/fault-injection/lab/` and use disposable lab peers, a server peer
+included. See the attack lab section of [operations.md](operations.md).
 
 `scripts/test-fault-injection.sh` runs the scripts locally with stubbed
 `systemctl`, `sudo`, `curl`, `journalctl` and `sleep`; it checks that the dry
