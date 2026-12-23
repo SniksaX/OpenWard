@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Real attack-lab scenario: move the lab-admin source address mid-window so the
-# real endpoint-new-IP metric records a new IP for this disposable peer. The
+# Benign lab scenario: the same device gets a new IP on the same network. The
+# lab-admin source address moves mid-window inside 10.77.1.0/24, with the same
+# WireGuard port, so the real endpoint-new-IP metric records a new IP. The
 # lab-admin peer must already be up for at least 20 minutes; the first
 # connection is itself a new IP and must not be counted as the scenario.
 set -euo pipefail
@@ -12,17 +13,18 @@ source "$LAB_DIR/../common.sh"
 # shellcheck source=common.sh
 source "$LAB_DIR/common.sh"
 
-setup_scenario "lab_stolen_key" "real" 240 300 900
+setup_scenario "lab_admin_roam" "benign" 240 300 900
 parse_args "$@"
-if [[ "$LABEL" != "real" ]]; then
-  fail "lab_stolen_key must use label real"
+if [[ "$LABEL" != "benign" ]]; then
+  fail "lab_admin_roam must use label benign"
 fi
 begin_run
 
 if (( APPLY == 0 )); then
   cat <<EOF
-DRY RUN: would move the lab-admin source address to a never-used address in
-  10.77.1.2-254 at the midpoint of a ${DURATION}s window and verify
+DRY RUN: same device, same network, new IP: would move the lab-admin source
+  address to a never-used address in 10.77.1.2-254 at the midpoint of a
+  ${DURATION}s window and verify
   openward_peer_endpoint_new_ip_total{peer="lab-admin"} via the Prometheus API.
   - requires lab-admin up for at least 20 minutes and --apply plus an interactive "yes"
   - records the window in ~/wardbell-runs/lab-windows.tsv and collects with collect_only.sh
@@ -38,11 +40,9 @@ name="lab-admin"
 n="$(lab_peer_index "$name")"
 namespace="$(lab_namespace_for "$name")"
 veth="$(lab_peer_veth_for "$n")"
-now="$(date -u +%s)"
-up_epoch="$(lab_read_up_epoch "$name" 2>/dev/null || true)"
-if [[ -z "$up_epoch" ]] || (( now - up_epoch < 1200 )) || ! lab_namespace_exists "$namespace"; then
-  fail "lab-admin must be up for at least 20 minutes before lab_stolen_key; la premiere connexion est elle-meme une nouvelle IP"
-fi
+lab_detect_host
+lab_require_host_route "before lab_admin_roam"
+lab_require_admin_ready
 
 current_ip="$(lab_iface_ipv4 "$namespace" "$veth")" || fail "cannot read the current lab-admin veth address in $namespace"
 if [[ ! "$current_ip" =~ ^10\.77\.1\.([0-9]+)$ ]]; then
@@ -99,7 +99,7 @@ if [[ -z "$new_octet" ]]; then
 fi
 new_ip="10.77.1.$new_octet"
 
-lab_confirm_yes "This changes the lab-admin source from $current_ip to $new_ip mid-window. Type yes to continue: "
+lab_confirm_yes "This moves the same lab-admin device from $current_ip to $new_ip on the same network mid-window. Type yes to continue: "
 
 lab_ensure_private_file "$used_file"
 if (( current_in_file == 0 )); then
@@ -122,8 +122,9 @@ if (( second > 0 )); then
 fi
 record_end
 lab_log_window
+lab_require_host_route "after lab_admin_roam"
 
 lab_verify_increase "increase(openward_peer_endpoint_new_ip_total{peer=\"lab-admin\"}[${DURATION}s])" \
-  "openward_peer_endpoint_new_ip_total for lab-admin during lab_stolen_key"
+  "openward_peer_endpoint_new_ip_total for lab-admin during lab_admin_roam"
 settle_wait
 lab_collect_only

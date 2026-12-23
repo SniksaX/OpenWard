@@ -10,6 +10,9 @@ LAB_REPO_ROOT="$(cd "$LAB_FAULT_DIR/../.." && pwd)"
 LAB_CONFIG_DIR="${OPENWARD_LAB_CONFIG_DIR:-/etc/openward-lab}"
 LAB_PROMETHEUS_URL="${LAB_PROMETHEUS_URL:-${PROMETHEUS_URL:-http://localhost:9090}}"
 
+LAB_IFACE=""
+LAB_PORT=""
+
 lab_peer_index() {
   case "$1" in
     lab-admin) echo 1 ;;
@@ -214,6 +217,126 @@ lab_rule_targets() {
     fi
     printf '10.200.200.%s\n' "$octet"
   done
+}
+
+# detect_lab_iface finds the one interface carrying 10.200.200.1. Nothing about
+# the interface name is assumed.
+detect_lab_iface() {
+  local found
+  found="$(lab_as_root ip -o addr show | awk '$3 == "inet" && $4 ~ /^10\.200\.200\.1\// { name = $2; sub(/@.*/, "", name); print name }')"
+  if [[ -z "$found" ]]; then
+    return 1
+  fi
+  if (( $(printf '%s\n' "$found" | wc -l) != 1 )); then
+    return 1
+  fi
+  printf '%s\n' "$found"
+}
+
+detect_listen_port() {
+  local iface="$1" port
+  port="$(lab_as_root wg show "$iface" listen-port)" || return 1
+  port="${port//[[:space:]]/}"
+  [[ "$port" =~ ^[0-9]+$ ]] || return 1
+  (( port > 0 && port < 65536 )) || return 1
+  printf '%s\n' "$port"
+}
+
+route_ok() {
+  local iface="$1" output
+  output="$(lab_as_root ip route get 10.200.200.2 2>/dev/null)" || return 1
+  [[ "$output" == *" dev $iface "* || "$output" == *" dev $iface" ]]
+}
+
+# strip_peer_config keeps only the keys wg(8) accepts, like wg-quick strip.
+# wg-quick is not used: on Ubuntu 25.10 and later an AppArmor profile confines
+# it and denies reading /etc/openward-lab, even as root.
+strip_peer_config() {
+  # shellcheck disable=SC2016 # awk program, not shell expansion
+  lab_as_root awk '
+    /^[[:space:]]*\[/ { print; next }
+    {
+      line = $0
+      sub(/#.*/, "", line)
+      if (line !~ /=/) next
+      key = line
+      sub(/[[:space:]]*=.*/, "", key)
+      gsub(/^[[:space:]]+/, "", key)
+      key = tolower(key)
+      if (key == "privatekey" || key == "listenport" || key == "fwmark" || key == "publickey" ||
+          key == "presharedkey" || key == "allowedips" || key == "endpoint" || key == "persistentkeepalive") {
+        print line
+      }
+    }' "$1"
+}
+
+# transform_peer_config prints the stripped config with each Peer Endpoint
+# replaced by the lab veth gateway and PersistentKeepalive forced to 25.
+# The private key is passed only through variables and pipes; it is never
+# printed or logged.
+transform_peer_config() {
+  local stripped="$1" endpoint="$2"
+  printf '%s\n' "$stripped" | awk -v endpoint="$endpoint" '
+    function flush_peer() {
+      if (in_peer) {
+        if (!added_endpoint) {
+          print "Endpoint = " endpoint
+        }
+        print "PersistentKeepalive = 25"
+        in_peer = 0
+        added_endpoint = 0
+      }
+    }
+    BEGIN { in_peer = 0; added_endpoint = 0 }
+    /^[[:space:]]*\[/ {
+      flush_peer()
+      if ($0 ~ /^[[:space:]]*\[Peer\][[:space:]]*$/) {
+        in_peer = 1
+        added_endpoint = 0
+      }
+      print
+      next
+    }
+    in_peer && /^[[:space:]]*Endpoint[[:space:]]*=/ {
+      if (!added_endpoint) {
+        print "Endpoint = " endpoint
+        added_endpoint = 1
+      }
+      next
+    }
+    in_peer && /^[[:space:]]*PersistentKeepalive[[:space:]]*=/ {
+      next
+    }
+    { print }
+    END { flush_peer() }
+  '
+}
+
+peer_addresses() {
+  local conf="$1"
+  lab_as_root awk -F= '/^[[:space:]]*Address[[:space:]]*=/{ sub(/^[^=]*=[[:space:]]*/, ""); print; exit }' "$conf"
+}
+
+# lab_detect_host sets LAB_IFACE and LAB_PORT from the host WireGuard interface.
+# It only reads the host state.
+lab_detect_host() {
+  LAB_IFACE="$(detect_lab_iface)" || fail "cannot detect the lab WireGuard interface carrying 10.200.200.1"
+  LAB_PORT="$(detect_listen_port "$LAB_IFACE")" || fail "cannot read the listening port of lab interface $LAB_IFACE with wg show listen-port"
+}
+
+lab_require_host_route() {
+  route_ok "$LAB_IFACE" || fail "host route to 10.200.200.2 does not use lab interface $LAB_IFACE ($1)"
+}
+
+# lab_require_admin_ready refuses unless lab-admin has been up for 20 minutes:
+# its first connection is itself a new endpoint IP.
+lab_require_admin_ready() {
+  local now up_epoch
+  now="$(date -u +%s)"
+  up_epoch="$(lab_read_up_epoch lab-admin 2>/dev/null || true)"
+  if [[ -z "$up_epoch" ]] || (( now - up_epoch < 1200 )) || ! lab_namespace_exists "$(lab_namespace_for lab-admin)"; then
+    fail "lab-admin must be up for at least 20 minutes before $SCENARIO; la premiere connexion est elle-meme une nouvelle IP"
+  fi
 }
 
 lab_log_window() {
