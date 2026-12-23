@@ -56,27 +56,34 @@ type offender struct {
 	value      float64
 }
 
+// offenderFamilyEligible reports whether a family may be attributed to peers:
+// the band is grey or send_direct and, when a floor applies, the family owns
+// the floor; otherwise its score reaches PlaceholderOffenderMinFamilyScore. The
+// offenders annotation and the identity facts share this rule.
+func offenderFamilyEligible(output wardbell.Output, id string) bool {
+	if output.Band != wardbell.BandGrey && output.Band != wardbell.BandSendDirect {
+		return false
+	}
+	for _, family := range output.Families {
+		if family.ID != id {
+			continue
+		}
+		if output.FloorApplied {
+			return output.FloorFamily == id
+		}
+		return family.Score >= PlaceholderOffenderMinFamilyScore
+	}
+	return false
+}
+
 // offenderAnnotation builds the best-effort "offenders" annotation for a
 // normal grey or send_direct alert. It returns an empty string on any error or
 // timeout; callers must post the alert without the annotation in that case.
 // Names and endpoints are used only for the Alertmanager notification and are
 // never stored in the decision log, traces or verifier input.
 func (s *Service) offenderAnnotation(ctx context.Context, output wardbell.Output) string {
-	if output.Band != wardbell.BandGrey && output.Band != wardbell.BandSendDirect {
-		return ""
-	}
-	active := make(map[string]bool, len(output.Families))
-	for _, family := range output.Families {
-		eligible := family.Score >= PlaceholderOffenderMinFamilyScore
-		if output.FloorApplied {
-			eligible = output.FloorFamily == family.ID
-		}
-		if eligible {
-			active[family.ID] = true
-		}
-	}
-	identityActive := active["identity"]
-	dataMovementActive := active["data_movement"]
+	identityActive := offenderFamilyEligible(output, "identity")
+	dataMovementActive := offenderFamilyEligible(output, "data_movement")
 	if !identityActive && !dataMovementActive {
 		return ""
 	}

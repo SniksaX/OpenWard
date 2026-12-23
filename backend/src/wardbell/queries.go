@@ -29,7 +29,7 @@ type QueryConfig struct {
 	Signals  map[string]SignalQueries `json:"signals"`
 	Families map[string]FamilyQueries `json:"families"`
 	// Offenders supplies the instant vectors used only for the Alertmanager
-	// "offenders" annotation. Peer names and endpoints must never be stored in
+	// "offenders" annotation and the identity facts. Peer names and endpoints must never be stored in
 	// the decision log, traces or verifier input.
 	Offenders OffenderQueries `json:"offenders"`
 }
@@ -43,6 +43,13 @@ type OffenderQueries struct {
 	// IdentityEndpoints returns openward_peer_endpoint_info labels, including
 	// the current endpoint and device_type, for the same peers.
 	IdentityEndpoints string `json:"identity_endpoints"`
+	// IdentityEndpointHistory returns one row per endpoint seen in the 7 days
+	// before the current window. The {{window}} offset keeps the current
+	// episode out of the history. It is used only for the identity facts.
+	IdentityEndpointHistory string `json:"identity_endpoint_history"`
+	// IdentityEndpointFlaps returns the endpoint flaps per peer in the window.
+	// It is used only for the identity facts.
+	IdentityEndpointFlaps string `json:"identity_endpoint_flaps"`
 	// DataMovementPeers returns one rx+tx rate per data_movement peer with
 	// peer and zone labels. Higher values sort first.
 	DataMovementPeers string `json:"data_movement_peers"`
@@ -206,6 +213,12 @@ func (q QueryConfig) Validate() error {
 		return err
 	}
 	if err := validateOffenderQuery(q.Offenders.IdentityEndpoints, "identity_endpoints", false); err != nil {
+		return err
+	}
+	if err := validateOffenderQuery(q.Offenders.IdentityEndpointHistory, "identity_endpoint_history", true); err != nil {
+		return err
+	}
+	if err := validateOffenderQuery(q.Offenders.IdentityEndpointFlaps, "identity_endpoint_flaps", true); err != nil {
 		return err
 	}
 	if err := validateOffenderQuery(q.Offenders.DataMovementPeers, "data_movement_peers", true); err != nil {
