@@ -2,13 +2,42 @@
 
 All notable changes to OpenWard are documented in this file.
 
-## Unreleased
+## 0.9.0 - 2026-12-23
+
+### Upgrade notes
+
+- The first start erases the device configs and private keys stored by earlier releases. This cannot be undone: export any config you still need before upgrading.
+- Connected devices keep working.
+- Backups made before the upgrade still contain the keys. Delete them once the upgrade is verified.
+- API clients must send `public_key` to `POST /api/createPeer`.
+
+### Added
+
+- Wardbell sends a warning when an admin computer connects from a new IP. Mobile devices are excluded.
+- Wardbell sends a warning when blocked connection attempts between zones pass a placeholder limit, even when the total score is low.
+- Wardbell mails name up to three peers behind an identity or data movement alert (`offenders`).
+- Wardbell mails and decision logs include identity facts: known network, known port, IPs seen in 7 days and address flaps. The log never holds peer names or IPs.
+- Wardbell decision logs include the time, the active families and the active signals.
+- Attack lab scripts that record labeled traces from disposable peers: scans, server mirror, idle, roaming, travel and shared key.
+- `wardbell-dataset` command that generates labeled synthetic examples.
+- Fault-injection traces include timestamped journal entries.
 
 ### Changed
 
 - **Breaking API change:** `POST /api/createPeer` now requires `public_key`, the WireGuard public key of the device. An invalid key returns 400 and a key that any device already used, revoked ones included, returns 409. The returned `client_config` holds `PrivateKey = <PRIVATE_KEY>` for the caller to replace.
 - Device private keys are created in the browser and never sent to the gateway. The dashboard shows the config once, when the device is created.
 - Unknown `/api/` paths return 404 instead of the dashboard page.
+- `OpenWardEndpointFlap` alerts on mobile peers only after at least 3 flaps in 15 minutes. Other devices still alert on the first one.
+- Fault-injection scripts stop with an error when the Wardbell journal cannot be read.
+
+### Fixed
+
+- Wardbell alerts stay active between two posts instead of being resolved too early by Alertmanager.
+- Wardbell resolves the previous alert when the band or family changes.
+- The family, duration and sample count in Wardbell alerts match the family that caused the alert.
+- Wardbell alerts no longer list families with a zero score or count their peers.
+- The Wardbell disk signal starts at 70 % usage instead of comparing with the usual level.
+- The deploy form works again after a successful deployment, without reloading the page.
 
 ### Removed
 
