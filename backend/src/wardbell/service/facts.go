@@ -2,9 +2,12 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"net/netip"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"openward/src/types"
 	"openward/src/wardbell"
@@ -149,4 +152,42 @@ func closedDeviceType(deviceType string) string {
 		return deviceType
 	}
 	return "unknown"
+}
+
+// decisionFacts drops the peer names for the decision log.
+func decisionFacts(facts []peerFact) []IdentityFact {
+	if len(facts) == 0 {
+		return nil
+	}
+	out := make([]IdentityFact, 0, len(facts))
+	for _, entry := range facts {
+		out = append(out, entry.fact)
+	}
+	return out
+}
+
+// formatFacts renders the "facts" mail annotation: one line with the same
+// cleaning and character cap as the offenders annotation. It states facts only
+// and never a verdict.
+func formatFacts(facts []peerFact) string {
+	entries := make([]string, 0, len(facts))
+	for _, entry := range facts {
+		familiarity := "no history"
+		if entry.fact.HistoryAvailable {
+			familiarity = knownOrNew(entry.fact.KnownNetwork) + " network, " + knownOrNew(entry.fact.KnownPort) + " port"
+		}
+		entries = append(entries, fmt.Sprintf("%s: %s, %d IPs in 7 days, %d flaps", entry.peer, familiarity, entry.fact.IPs7d, entry.fact.Flaps))
+	}
+	text := cleanOffenderText(strings.Join(entries, "; "))
+	if utf8.RuneCountInString(text) > maxOffendersRunes {
+		text = string([]rune(text)[:maxOffendersRunes])
+	}
+	return text
+}
+
+func knownOrNew(known bool) string {
+	if known {
+		return "known"
+	}
+	return "new"
 }
