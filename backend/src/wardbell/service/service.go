@@ -258,6 +258,11 @@ type Decision struct {
 	Deduplicated      bool                     `json:"deduplicated,omitempty"`
 	Resolved          bool                     `json:"resolved,omitempty"`
 	PostFailure       bool                     `json:"post_failure,omitempty"`
+
+	// IdentityFacts are informative only and never change the score or band.
+	// IdentityFactsFailure is true when the facts lookup ran and failed.
+	IdentityFacts        []IdentityFact `json:"identity_facts,omitempty"`
+	IdentityFactsFailure bool           `json:"identity_facts_failure,omitempty"`
 }
 
 // DryRunFamily is one contributing family in the JSON printed by "once".
@@ -440,6 +445,11 @@ func (s *Service) Tick(ctx context.Context) (Decision, error) {
 		s.resolveIfNeeded(ctx, now, &decision)
 		return decision, nil
 	}
+	// The facts are computed once per grey or send_direct tick, deduplicated
+	// ticks included, and shared by the decision log and the mail.
+	facts, factsFailed := s.identityFacts(ctx, ev.output)
+	decision.IdentityFacts = decisionFacts(facts)
+	decision.IdentityFactsFailure = factsFailed
 	if s.cfg.Mode == ModeOff {
 		decision.Action = "none"
 		return decision, nil
@@ -457,7 +467,7 @@ func (s *Service) Tick(ctx context.Context) (Decision, error) {
 	}
 
 	key := decision.Band + "|" + decisiveFamily(ev.output)
-	posted, deduplicated, resolved, postFailure := s.postNormalAlert(ctx, now, key, ev.window, ev.output)
+	posted, deduplicated, resolved, postFailure := s.postNormalAlert(ctx, now, key, ev.window, ev.output, facts)
 	decision.Posted = posted
 	decision.Deduplicated = deduplicated
 	decision.Resolved = resolved
@@ -1079,8 +1089,9 @@ func (s *Service) postOrDedup(ctx context.Context, now time.Time, key string, la
 // block the new alert. The best-effort offender lookup runs only when the new
 // alert is actually going to be posted, never for self-failure or
 // history-failure alerts. An offender lookup error leaves the annotations
-// unchanged and the alert is still posted.
-func (s *Service) postNormalAlert(ctx context.Context, now time.Time, key string, window wardbell.Window, output wardbell.Output) (posted, deduplicated, resolved, postFailure bool) {
+// unchanged and the alert is still posted. The facts were computed earlier in
+// the tick; an empty list adds no annotation.
+func (s *Service) postNormalAlert(ctx context.Context, now time.Time, key string, window wardbell.Window, output wardbell.Output, facts []peerFact) (posted, deduplicated, resolved, postFailure bool) {
 	if dedupAlert(s.state.active, now, key) {
 		return false, true, false, false
 	}
@@ -1096,6 +1107,9 @@ func (s *Service) postNormalAlert(ctx context.Context, now time.Time, key string
 	labels, annotations := normalAlert(window, output)
 	if offenders := s.offenderAnnotation(ctx, output); offenders != "" {
 		annotations["offenders"] = offenders
+	}
+	if text := formatFacts(facts); text != "" {
+		annotations["facts"] = text
 	}
 	posted, deduplicated, newPostFailure := s.postOrDedupSlot(ctx, now, key, labels, annotations, &s.state.active)
 	return posted, deduplicated, resolved, postFailure || newPostFailure

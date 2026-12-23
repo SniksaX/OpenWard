@@ -214,8 +214,10 @@ func TestOffenderQueryValidation(t *testing.T) {
 		t.Fatalf("offender queries are incomplete: %+v", queries.Offenders)
 	}
 	for name, expression := range map[string]string{
-		"identity_peers":      queries.Offenders.IdentityPeers,
-		"data_movement_peers": queries.Offenders.DataMovementPeers,
+		"identity_peers":            queries.Offenders.IdentityPeers,
+		"identity_endpoint_history": queries.Offenders.IdentityEndpointHistory,
+		"identity_endpoint_flaps":   queries.Offenders.IdentityEndpointFlaps,
+		"data_movement_peers":       queries.Offenders.DataMovementPeers,
 	} {
 		if !strings.Contains(expression, "{{window}}") {
 			t.Fatalf("offenders.%s = %q, want {{window}}", name, expression)
@@ -223,6 +225,13 @@ func TestOffenderQueryValidation(t *testing.T) {
 	}
 	if !strings.Contains(queries.Offenders.IdentityEndpoints, "openward_peer_endpoint_info") {
 		t.Fatalf("identity_endpoints = %q, want endpoint info query", queries.Offenders.IdentityEndpoints)
+	}
+
+	if got, want := RenderQuery(queries.Offenders.IdentityEndpointHistory, "15m"), "count_over_time(openward_peer_endpoint_info[7d] offset 15m)"; got != want {
+		t.Fatalf("rendered identity_endpoint_history = %q, want %q", got, want)
+	}
+	if got, want := RenderQuery(queries.Offenders.IdentityEndpointFlaps, "15m"), "increase(openward_peer_endpoint_flaps_total[15m])"; got != want {
+		t.Fatalf("rendered identity_endpoint_flaps = %q, want %q", got, want)
 	}
 
 	tests := []struct {
@@ -239,6 +248,20 @@ func TestOffenderQueryValidation(t *testing.T) {
 		{name: "empty identity endpoints", mutate: func(q *QueryConfig) { q.Offenders.IdentityEndpoints = "" }},
 		{name: "identity endpoints unknown placeholder", mutate: func(q *QueryConfig) {
 			q.Offenders.IdentityEndpoints = "openward_peer_endpoint_info{{range}}"
+		}},
+		{name: "empty identity endpoint history", mutate: func(q *QueryConfig) { q.Offenders.IdentityEndpointHistory = "" }},
+		{name: "identity endpoint history without window", mutate: func(q *QueryConfig) {
+			q.Offenders.IdentityEndpointHistory = "count_over_time(openward_peer_endpoint_info[7d])"
+		}},
+		{name: "identity endpoint history unknown placeholder", mutate: func(q *QueryConfig) {
+			q.Offenders.IdentityEndpointHistory = "count_over_time(openward_peer_endpoint_info[7d] offset {{range}})"
+		}},
+		{name: "empty identity endpoint flaps", mutate: func(q *QueryConfig) { q.Offenders.IdentityEndpointFlaps = "" }},
+		{name: "identity endpoint flaps without window", mutate: func(q *QueryConfig) {
+			q.Offenders.IdentityEndpointFlaps = "increase(openward_peer_endpoint_flaps_total[15m])"
+		}},
+		{name: "identity endpoint flaps unknown placeholder", mutate: func(q *QueryConfig) {
+			q.Offenders.IdentityEndpointFlaps = "increase(openward_peer_endpoint_flaps_total[{{range}}])"
 		}},
 		{name: "empty data movement peers", mutate: func(q *QueryConfig) { q.Offenders.DataMovementPeers = "" }},
 		{name: "data movement without window", mutate: func(q *QueryConfig) {
