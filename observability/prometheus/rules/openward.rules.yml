@@ -21,14 +21,19 @@ groups:
           description: "Summed lateral drop increases for one rule exceeded the placeholder threshold over 10 minutes."
 
       - alert: OpenWardEndpointFlap
-        # placeholder windows, calibrate from recorded traces in v0.8.0
-        expr: increase(openward_peer_endpoint_flaps_total[15m]) > 0
+        # Mobile peers roam between networks, so a single flap is not useful.
+        # 2.5 means at least 3 flaps, because increase() extrapolates.
+        # The threshold is a placeholder, calibrate from recorded traces.
+        expr: |
+          increase(openward_peer_endpoint_flaps_total{device_type!="mobile"}[15m]) > 0
+          or
+          increase(openward_peer_endpoint_flaps_total{device_type="mobile"}[15m]) > 2.5
         labels:
           severity: warning
           signal: endpoint
         annotations:
           summary: "Peer endpoint flap"
-          description: "A peer endpoint IP alternated A-B-A within the placeholder 10 minute flap window (counted over the last 15 minutes), for any device type. Placeholder windows, calibrate from recorded traces in v0.8.0."
+          description: "A peer endpoint IP alternated A-B-A within the placeholder 10 minute flap window. Non-mobile peers alert on the first flap, mobile peers on at least 3 flaps in 15 minutes. Two devices sharing one key is a possible cause. Placeholder thresholds, calibrate from recorded traces."
 
       - alert: OpenWardServerNewEndpoint
         # placeholder lookback and window, calibrate from recorded traces in v0.8.0
