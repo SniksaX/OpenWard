@@ -218,7 +218,7 @@ floor family, otherwise the top-score family), list only peer refs from
 contributing families, and add `confidence_partial=true` when the history was
 partial. The
 confidence constants (300 s, 4, 12, 3 and weights 0.3/0.2/0.2/0.3) are
-placeholders; calibrate them from recorded traces in v0.9.0.
+placeholders; calibrate them from recorded traces.
 
 Repeated observations of the same signal ID are allowed and are summed for that
 signal ID. Each observation is scored with its own `Value`, `BaselineMedian`,

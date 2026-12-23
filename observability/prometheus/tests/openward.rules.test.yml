@@ -85,7 +85,7 @@ tests:
               signal: endpoint
             exp_annotations:
               summary: "Peer handshaked from a new IP"
-              description: "A desktop or unknown-device peer handshaked from an endpoint IP not seen in the placeholder 30 day lookback within the last 15 minutes. Mobile new IPs are recorded in metrics only. Placeholder lookback and window, calibrate from recorded traces in v0.8.0."
+              description: "A desktop or unknown-device peer handshaked from an endpoint IP not seen in the placeholder 30 day lookback within the last 15 minutes. Mobile new IPs are recorded in metrics only. Placeholder lookback and window, calibrate from recorded traces."
       - eval_time: 10m
         alertname: OpenWardServerNewEndpoint
         exp_alerts: []
@@ -106,7 +106,7 @@ tests:
               signal: endpoint
             exp_annotations:
               summary: "Peer handshaked from a new IP"
-              description: "A desktop or unknown-device peer handshaked from an endpoint IP not seen in the placeholder 30 day lookback within the last 15 minutes. Mobile new IPs are recorded in metrics only. Placeholder lookback and window, calibrate from recorded traces in v0.8.0."
+              description: "A desktop or unknown-device peer handshaked from an endpoint IP not seen in the placeholder 30 day lookback within the last 15 minutes. Mobile new IPs are recorded in metrics only. Placeholder lookback and window, calibrate from recorded traces."
 
   - interval: 1m
     input_series:
@@ -311,7 +311,7 @@ tests:
               signal: endpoint
             exp_annotations:
               summary: "Server peer handshaked from a new IP"
-              description: "A server peer handshaked from an endpoint IP not seen in the placeholder 30 day lookback within the last 15 minutes. Placeholder lookback and window, calibrate from recorded traces in v0.8.0."
+              description: "A server peer handshaked from an endpoint IP not seen in the placeholder 30 day lookback within the last 15 minutes. Placeholder lookback and window, calibrate from recorded traces."
       - eval_time: 10m
         alertname: OpenWardNewEndpointIP
         exp_alerts: []
@@ -552,7 +552,7 @@ tests:
               signal: host_stress
             exp_annotations:
               summary: "Host disk usage is high"
-              description: "A mounted filesystem is above the placeholder used-ratio threshold for 15 minutes. Placeholder threshold, calibrate from recorded traces in v0.8.0."
+              description: "A mounted filesystem is above the placeholder used-ratio threshold for 15 minutes. Placeholder threshold, calibrate from recorded traces."
 
   - interval: 1m
     input_series:
@@ -577,7 +577,7 @@ tests:
               signal: host_stress
             exp_annotations:
               summary: "Host inode usage is high"
-              description: "A mounted filesystem is above the placeholder inode-ratio threshold for 15 minutes. Placeholder threshold, calibrate from recorded traces in v0.8.0."
+              description: "A mounted filesystem is above the placeholder inode-ratio threshold for 15 minutes. Placeholder threshold, calibrate from recorded traces."
 
   - interval: 1m
     input_series:
@@ -603,7 +603,7 @@ tests:
               signal: host_stress
             exp_annotations:
               summary: "Host available memory is low"
-              description: "Available memory is below the placeholder fraction of total memory for 10 minutes. Placeholder threshold, calibrate from recorded traces in v0.8.0."
+              description: "Available memory is below the placeholder fraction of total memory for 10 minutes. Placeholder threshold, calibrate from recorded traces."
 
   - interval: 1m
     input_series:
@@ -629,7 +629,7 @@ tests:
               signal: host_stress
             exp_annotations:
               summary: "Host load is high"
-              description: "The five minute load average is above the placeholder absolute threshold for 10 minutes; core count is not available, so this is not normalized per core. Placeholder threshold, calibrate from recorded traces in v0.8.0."
+              description: "The five minute load average is above the placeholder absolute threshold for 10 minutes; core count is not available, so this is not normalized per core. Placeholder threshold, calibrate from recorded traces."
 
   - interval: 1m
     input_series:
@@ -655,7 +655,7 @@ tests:
               signal: host_stress
             exp_annotations:
               summary: "Host conntrack table is filling up"
-              description: "Conntrack entries are above the placeholder fraction of the maximum for 10 minutes. Placeholder threshold, calibrate from recorded traces in v0.8.0."
+              description: "Conntrack entries are above the placeholder fraction of the maximum for 10 minutes. Placeholder threshold, calibrate from recorded traces."
 
   - interval: 1m
     input_series:
@@ -683,7 +683,7 @@ tests:
               signal: host_stress
             exp_annotations:
               summary: "Host file descriptors are filling up"
-              description: "Allocated file descriptors are above the placeholder fraction of the maximum for 10 minutes. Placeholder threshold, calibrate from recorded traces in v0.8.0."
+              description: "Allocated file descriptors are above the placeholder fraction of the maximum for 10 minutes. Placeholder threshold, calibrate from recorded traces."
 
   - interval: 1m
     input_series:
@@ -710,7 +710,7 @@ tests:
               signal: availability
             exp_annotations:
               summary: "An allowlisted service is not active"
-              description: "An allowlisted unit is not active for 2 minutes. Placeholder duration, calibrate from recorded traces in v0.8.0."
+              description: "An allowlisted unit is not active for 2 minutes. Placeholder duration, calibrate from recorded traces."
 
   - interval: 1m
     input_series:
@@ -736,7 +736,7 @@ tests:
               signal: availability
             exp_annotations:
               summary: "WireGuard config sync is failing"
-              description: "The last wg0.conf sync attempt failed after at least one attempt. The timestamp guard avoids firing before the first sync. Placeholder duration, calibrate from recorded traces in v0.8.0."
+              description: "The last wg0.conf sync attempt failed after at least one attempt. The timestamp guard avoids firing before the first sync. Placeholder duration, calibrate from recorded traces."
 
   - interval: 1m
     input_series:
@@ -775,7 +775,7 @@ tests:
               signal: availability
             exp_annotations:
               summary: "Database and kernel peer counts differ"
-              description: "Active peers in the database differ from peers reported by the kernel for 10 minutes. Placeholder duration, calibrate from recorded traces in v0.8.0."
+              description: "Active peers in the database differ from peers reported by the kernel for 10 minutes. Placeholder duration, calibrate from recorded traces."
 
   - interval: 1m
     input_series:
@@ -801,7 +801,7 @@ tests:
               signal: down
             exp_annotations:
               summary: "An OpenWard scrape success gauge is zero"
-              description: "A collector reports scrape success 0 for 5 minutes. The existing per-collector alerts may fire sooner. Placeholder duration, calibrate from recorded traces in v0.8.0."
+              description: "A collector reports scrape success 0 for 5 minutes. The existing per-collector alerts may fire sooner. Placeholder duration, calibrate from recorded traces."
 
   - interval: 1m
     input_series:
@@ -834,7 +834,7 @@ tests:
               signal: availability
             exp_annotations:
               summary: "Host boot time changed"
-              description: "The host boot time varied by more than the placeholder 5 second threshold within the placeholder 15 minute window, which indicates a host reboot or a clock change. Placeholder thresholds, calibrate from recorded traces in v0.8.0."
+              description: "The host boot time varied by more than the placeholder 5 second threshold within the placeholder 15 minute window, which indicates a host reboot or a clock change. Placeholder thresholds, calibrate from recorded traces."
 
   - interval: 1m
     input_series:
@@ -849,7 +849,7 @@ tests:
               signal: availability
             exp_annotations:
               summary: "Host boot time changed"
-              description: "The host boot time varied by more than the placeholder 5 second threshold within the placeholder 15 minute window, which indicates a host reboot or a clock change. Placeholder thresholds, calibrate from recorded traces in v0.8.0."
+              description: "The host boot time varied by more than the placeholder 5 second threshold within the placeholder 15 minute window, which indicates a host reboot or a clock change. Placeholder thresholds, calibrate from recorded traces."
 
   - interval: 1m
     input_series:

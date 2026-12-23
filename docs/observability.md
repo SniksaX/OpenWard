@@ -471,8 +471,8 @@ thresholds and promtool unit tests.
 
 ## Known limits
 
-- Alert thresholds are placeholders. Calibrate them from recorded traces in
-  v0.9.0; every placeholder threshold is commented in the rules file.
+- Alert thresholds are placeholders. Calibrate them from recorded traces;
+  every placeholder threshold is commented in the rules file.
 - Endpoint changes compare IP only. New mobile IPs are recorded in metrics but
   do not page on their own; A-B-A flapping pages on the first flap for
   non-mobile peers and on at least 3 flaps in 15 minutes for mobile peers.
