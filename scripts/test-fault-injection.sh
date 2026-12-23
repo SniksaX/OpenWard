@@ -82,6 +82,13 @@ printf 'curl %s\n' "$*" >>"${FAKE_CURL_LOG:?}"
 if [[ "$*" == *"/api/v1/query_range"* ]]; then
   echo "collect" >>"${FAKE_EVENTS_LOG:?}"
 fi
+value="${FAKE_LAB_VERIFY_VALUE:-1}"
+if [[ "$*" == *"openward_peer_endpoint_flaps_total"* ]]; then
+  if [[ "${FAKE_LAB_FLAPS_FAIL:-0}" == "1" ]]; then
+    exit 22
+  fi
+  value="${FAKE_LAB_FLAPS_VALUE:-$value}"
+fi
 out=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -107,7 +114,7 @@ done
 if [[ "$url" == *"/api/v1/query_range"* ]]; then
   printf '%s\n' '{"status":"success","data":{"resultType":"matrix","result":[]}}' >"$out"
 else
-  printf '{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1700000000,"%s"]}]}}\n' "${FAKE_LAB_VERIFY_VALUE:-1}" >"$out"
+  printf '{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1700000000,"%s"]}]}}\n' "$value" >"$out"
 fi
 FAKE
 chmod +x "$temporary/bin/curl"
@@ -1479,7 +1486,7 @@ fi
 for metric in new_ip flaps; do
   grep -q "increase(openward_peer_endpoint_${metric}_total{peer=\"lab-admin\"}" "$FAKE_CURL_LOG" || fail "shared key verification misses $metric"
 done
-grep -q 'verified openward_peer_endpoint_flaps_total .*increase=1' "$lotc_out" || fail "the measured flap increase was not printed"
+grep -qx 'measured flap increase=1' "$lotc_out" || fail "the measured flap increase was not printed"
 assert_clone_removed success
 if [[ "$(grep -nxF 'ip netns del ow-lab-clone' "$FAKE_EVENTS_LOG" | cut -d: -f1)" -gt "$(grep -nx collect "$FAKE_EVENTS_LOG" | head -n 1 | cut -d: -f1)" ]]; then
   fail "the clone was removed after the collection"
@@ -1496,9 +1503,37 @@ assert_admin_untouched
 assert_lab_c_common
 pass "lab_shared_key runs a clone next to an unchanged lab-admin and removes it"
 
+# No measured flap, a failed flap query and an invalid value all keep the trace.
+for spec in \
+  "zero:FAKE_LAB_FLAPS_VALUE=0:WARN: measured flap increase=0, trace kept" \
+  "error:FAKE_LAB_FLAPS_FAIL=1:WARN: flap increase could not be measured, trace kept" \
+  "invalid:FAKE_LAB_FLAPS_VALUE=NaN:WARN: flap increase could not be measured, trace kept"; do
+  IFS=':' read -r case_name setting warning <<<"$spec"
+  new_lab_c "shared-flaps-$case_name"
+  export "${setting?}"
+  if ! run_lab_c lab_shared_key.sh --duration 1 --settle 0; then
+    cat "$lotc_out" >&2
+    fail "lab_shared_key failed on flap case $case_name"
+  fi
+  unset "${setting%%=*}"
+  grep -qxF "$warning" "$lotc_out" || fail "flap warning missing for case $case_name"
+  shared_files=("$lotc_home"/wardbell-runs/*-lab_shared_key.json)
+  if [[ "$(validate_run "${shared_files[0]}" lab_shared_key real 0)" != "valid" ]]; then
+    fail "lab_shared_key lost the trace on flap case $case_name"
+  fi
+  assert_clone_removed "flap case $case_name"
+  assert_admin_untouched
+  assert_lab_c_common
+done
+pass "lab_shared_key keeps the trace when no flap is measured"
+
 new_lab_c shared-verify
-if FAKE_LAB_VERIFY_VALUE=0 run_lab_c lab_shared_key.sh --duration 1 --settle 0; then
-  fail "lab_shared_key accepted an unmoved signal"
+if FAKE_LAB_VERIFY_VALUE=0 FAKE_LAB_FLAPS_VALUE=1 run_lab_c lab_shared_key.sh --duration 1 --settle 0; then
+  fail "lab_shared_key accepted a run without a new IP"
+fi
+grep -q 'expected signal did not move: openward_peer_endpoint_new_ip_total' "$lotc_out" || fail "missing new IP error is wrong"
+if compgen -G "$lotc_home/wardbell-runs/*-lab_shared_key.json" >/dev/null; then
+  fail "lab_shared_key kept a trace without a new IP"
 fi
 assert_clone_removed "failed verification"
 assert_lab_c_common

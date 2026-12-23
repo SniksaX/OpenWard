@@ -22,8 +22,8 @@ if (( APPLY == 0 )); then
   cat <<EOF
 DRY RUN: two machines, one key: would start a second namespace ow-lab-clone on
   10.<b>.1.0/24 (never-used /16, b in 78-127) with the lab-admin config, ping
-  10.200.200.1 once per second from both for ${DURATION}s, remove the clone, and
-  verify openward_peer_endpoint_new_ip_total{peer="lab-admin"} and
+  10.200.200.1 once per second from both for ${DURATION}s, remove the clone, verify
+  openward_peer_endpoint_new_ip_total{peer="lab-admin"} and measure
   openward_peer_endpoint_flaps_total{peer="lab-admin"} via the Prometheus API.
   - requires lab-admin up for at least 20 minutes and --apply plus an interactive "yes"
   - records the window in ~/wardbell-runs/lab-windows.tsv and collects with collect_only.sh
@@ -152,7 +152,15 @@ lab_require_host_route "after lab_shared_key"
 range="$((DURATION + 60))s"
 lab_verify_increase "increase(openward_peer_endpoint_new_ip_total{peer=\"lab-admin\"}[$range])" \
   "openward_peer_endpoint_new_ip_total for lab-admin during lab_shared_key"
-lab_verify_increase "increase(openward_peer_endpoint_flaps_total{peer=\"lab-admin\"}[$range])" \
-  "openward_peer_endpoint_flaps_total for lab-admin during lab_shared_key"
+# The flap increase is a measurement, not a check: a run where no flap is seen is
+# the hardest one to detect, and dropping it would bias the evaluation.
+if ! flaps="$(lab_query_increase "increase(openward_peer_endpoint_flaps_total{peer=\"lab-admin\"}[$range])" \
+  "openward_peer_endpoint_flaps_total for lab-admin during lab_shared_key")"; then
+  echo "WARN: flap increase could not be measured, trace kept" >&2
+elif [[ "$flaps" == "0" ]]; then
+  echo "WARN: measured flap increase=0, trace kept" >&2
+else
+  info "measured flap increase=$flaps"
+fi
 settle_wait
 lab_collect_only

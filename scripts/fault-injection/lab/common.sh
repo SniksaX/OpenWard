@@ -451,10 +451,10 @@ lab_collect_only() {
     --settle "$SETTLE_SECONDS"
 }
 
-# lab_verify_increase queries the Prometheus HTTP API (not the token-protected
-# metrics endpoint) and requires a strictly positive increase for the scenario
-# window.
-lab_verify_increase() {
+# lab_query_increase queries the Prometheus HTTP API (not the token-protected
+# metrics endpoint) and prints the summed increase. It returns 1 with the reason
+# on stderr when the query fails, is invalid or matches no series.
+lab_query_increase() {
   local query="$1" description="$2" url output value
   require_cmd curl
   require_cmd python3
@@ -462,7 +462,8 @@ lab_verify_increase() {
   output="$(mktemp)"
   if ! curl -fsS --max-time 10 --get --data-urlencode "query=$query" -o "$output" "$url"; then
     rm -f "$output"
-    fail "prometheus verification failed for $description (query: $query)"
+    echo "Prometheus query failed for $description" >&2
+    return 1
   fi
   if ! value="$(python3 - "$output" "$description" <<'PY'
 import json
@@ -482,8 +483,12 @@ if data.get("status") != "success":
 if data.get("data", {}).get("resultType") != "vector":
     print(f"Prometheus result for {description} is not a vector", file=sys.stderr)
     sys.exit(1)
+results = data.get("data", {}).get("result", [])
+if not results:
+    print(f"no Prometheus series for {description}", file=sys.stderr)
+    sys.exit(1)
 total = 0.0
-for item in data.get("data", {}).get("result", []):
+for item in results:
     value = item.get("value", [None, None])
     if not isinstance(value, list) or len(value) != 2:
         print(f"invalid Prometheus sample for {description}", file=sys.stderr)
@@ -493,16 +498,27 @@ for item in data.get("data", {}).get("result", []):
     except (TypeError, ValueError):
         print(f"non-numeric Prometheus sample for {description}", file=sys.stderr)
         sys.exit(1)
-if not math.isfinite(total) or total <= 0:
-    print(f"{description}: increase={total:g}", file=sys.stderr)
+if not math.isfinite(total) or total < 0:
+    print(f"invalid Prometheus increase for {description}: {total:g}", file=sys.stderr)
     sys.exit(1)
 print(f"{total:g}")
 PY
 )"; then
     rm -f "$output"
-    fail "expected signal did not move: $description (query: $query)"
+    return 1
   fi
   rm -f "$output"
+  printf '%s\n' "$value"
+}
+
+# lab_verify_increase requires a strictly positive increase for the scenario
+# window.
+lab_verify_increase() {
+  local query="$1" description="$2" value
+  value="$(lab_query_increase "$query" "$description")" || fail "prometheus verification failed for $description (query: $query)"
+  if [[ "$value" == "0" ]]; then
+    fail "expected signal did not move: $description increase=0 (query: $query)"
+  fi
   info "verified $description: increase=$value"
 }
 

@@ -505,8 +505,10 @@ until its revocation: revoke it in the dashboard first, then run
   lab-admin stays unchanged, and a second namespace `ow-lab-clone` on
   `10.<b>.1.0/24` uses the same config with its own port. Both ping
   `10.200.200.1` once per second for the whole window. The clone and both ping
-  loops are removed before the settle, and on any failure or signal. The script
-  prints the measured flap increase and only requires it to be above 0.
+  loops are removed before the settle, and on any failure or signal. The new
+  IP is required, because without it the clone never connected. The flap
+  increase is only measured: a value of 0 or a failed flap query prints a `WARN`
+  and the trace is kept, since dropping those runs would bias the evaluation.
 
 `known_network` compares `/16` prefixes over 7 days, so both scenarios need a
 `/16` this peer never used. `<b>` is taken from 78 to 127, recorded in
@@ -536,9 +538,8 @@ At the end of each scenario the script queries the Prometheus API at
 `http://localhost:9090/api/v1/query` (not the token-protected metrics endpoint)
 and requires a positive increase for the expected signal: `guest_to_all` for
 the guest scan, `openward_peer_endpoint_new_ip_total{peer="lab-admin"}` for the
-roam, travel and shared key runs, `openward_peer_endpoint_flaps_total` as well
-for the shared key run, and both rule counters for the selected Lot B scan. Every
-completed window is appended to
+roam, travel and shared key runs, and both rule counters for the selected Lot B
+scan. Every completed window is appended to
 `~/wardbell-runs/lab-windows.tsv` with columns `scenario`, `label`, `start` and
 `end` (ISO UTC), including windows whose verification fails.
 
