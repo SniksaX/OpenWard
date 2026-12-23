@@ -12,6 +12,8 @@ LAB_PROMETHEUS_URL="${LAB_PROMETHEUS_URL:-${PROMETHEUS_URL:-http://localhost:909
 
 LAB_IFACE=""
 LAB_PORT=""
+LAB_SLEEP_PID=""
+LAB_UNDO_FUNCTION=""
 
 lab_peer_index() {
   case "$1" in
@@ -337,6 +339,98 @@ lab_require_admin_ready() {
   if [[ -z "$up_epoch" ]] || (( now - up_epoch < 1200 )) || ! lab_namespace_exists "$(lab_namespace_for lab-admin)"; then
     fail "lab-admin must be up for at least 20 minutes before $SCENARIO; la premiere connexion est elle-meme une nouvelle IP"
   fi
+}
+
+# lab_allocate_network picks the lowest <b> in 78-127 that was never used and
+# whose 10.<b>.0.0/16 overlaps no host address or route, records it in
+# used-networks and prints it. Default routes are ignored because they overlap
+# everything. An unreadable line or a failed ip command refuses the run instead
+# of risking a reuse.
+lab_allocate_network() {
+  local file used addresses routes octet
+  require_cmd python3
+  file="$LAB_CONFIG_DIR/used-networks"
+  lab_ensure_private_file "$file"
+  used="$(lab_as_root cat "$file")" || fail "cannot read $file"
+  addresses="$(lab_as_root ip -o addr show | awk '$3 == "inet" { print $4 }')" || fail "cannot list host addresses"
+  routes="$(lab_as_root ip -4 route show table all)" || fail "cannot list host routes"
+  octet="$(python3 - "$used" "$addresses" "$routes" <<'PYNET'
+import ipaddress
+import re
+import sys
+
+used_text, address_text, route_text = sys.argv[1:4]
+used = set()
+for line in used_text.split():
+    match = re.fullmatch(r"10\.([0-9]{1,3})\.0\.0/16", line)
+    if not match:
+        sys.exit("unexpected line in used-networks: " + line)
+    used.add(int(match.group(1)))
+
+busy = [ipaddress.ip_network(entry, strict=False) for entry in address_text.split()]
+for line in route_text.splitlines():
+    # "10.0.0.0/24 dev x" or "<type> 10.0.0.0/24 dev x"
+    for word in line.split()[:2]:
+        try:
+            busy.append(ipaddress.ip_network(word, strict=False))
+            break
+        except ValueError:
+            continue
+busy = [network for network in busy if network.prefixlen > 0]
+
+for octet in range(78, 128):
+    candidate = ipaddress.ip_network(f"10.{octet}.0.0/16")
+    if octet not in used and not any(candidate.overlaps(network) for network in busy):
+        print(octet)
+        break
+else:
+    sys.exit("every 10.78-127.0.0/16 is used or overlaps a host address or route")
+PYNET
+)" || fail "no lab network available (epuise); see $file"
+  printf '10.%s.0.0/16\n' "$octet" | lab_as_root tee -a "$file" >/dev/null || fail "cannot record the lab network in $file"
+  printf '%s\n' "$octet"
+}
+
+# lab_random_port prints a random port that differs from the given ones.
+lab_random_port() {
+  local port other
+  while true; do
+    port=$((20000 + RANDOM))
+    for other in "$@"; do
+      [[ "$port" != "$other" ]] || continue 2
+    done
+    printf '%s\n' "$port"
+    return 0
+  done
+}
+
+# lab_sleep waits in the background so a signal is handled at once.
+lab_sleep() {
+  sleep "$1" &
+  LAB_SLEEP_PID=$!
+  wait "$LAB_SLEEP_PID" || true
+  LAB_SLEEP_PID=""
+}
+
+# lab_extend_cleanup runs one undo function before the cleanup of
+# fault-injection/common.sh. Signals already end in the EXIT trap through
+# on_signal, so only that trap is wrapped. Call it after begin_run.
+lab_extend_cleanup() {
+  LAB_UNDO_FUNCTION="$1"
+  trap lab_cleanup EXIT
+}
+
+lab_cleanup() {
+  local status=$?
+  set +e
+  # A second signal or a closed pipe must not stop the undo halfway.
+  trap '' INT TERM HUP PIPE
+  if [[ -n "$LAB_SLEEP_PID" ]]; then
+    kill "$LAB_SLEEP_PID" 2>/dev/null
+  fi
+  "$LAB_UNDO_FUNCTION"
+  (exit "$status")
+  cleanup
 }
 
 lab_log_window() {
