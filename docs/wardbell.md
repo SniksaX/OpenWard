@@ -274,8 +274,11 @@ alerts never carry it. This is a fictitious format example:
 identity: My_phone (admin, mobile, 198.51.100.10:51820); data_movement: laptop (admin, desktop)
 ```
 
+Normal alerts can also carry a one-line `facts` annotation for the identity
+offenders, described in "Identity facts" below.
+
 Privacy rule: peer names and endpoint IPs may appear only in the Alertmanager
-mail annotation. They are never written to the decision log or journal, traces,
+mail annotations (`offenders`; `facts` has peer names but no IP or port). They are never written to the decision log or journal, traces,
 `journal.entries`, the synthetic dataset, the verifier input, the `peers`
 annotation (which stays `p1..pN`), or the self-failure and history-failure
 alerts.
@@ -307,6 +310,61 @@ The new fields contain only closed signal and family names plus numbers; they
 never contain peer names, IPs or free text. The list is bounded to active
 signals, not all configured signals. A serve line omits `families` and `signals`
 when nothing contributed.
+
+### Identity facts
+
+An identity alert says that a peer has a new endpoint. The facts add how that
+endpoint compares with the peer's earlier ones. They are read from Prometheus
+after scoring and are informative only: they never change a score, band, floor,
+confidence, label or dedup key.
+
+They are computed on every `serve` tick whose band is `grey` or `send_direct`
+and whose identity family is eligible under the offender rule above, including
+deduplicated ticks, for the same peers, order and cap of three. `wardbell once`
+does not compute them.
+
+| Fact | Type | Meaning |
+| :--- | :--- | :--- |
+| `history_available` | bool | At least one parsable endpoint exists in the prior history. |
+| `known_ip` | bool | The current IP is in the prior history. |
+| `known_network` | bool | The current IP shares a prefix with a prior IP: IPv4 `/16`, IPv6 `/32` (placeholders). |
+| `known_port` | bool | The current source port is in the prior history, on any IP. |
+| `ips_7d` | int | Distinct IPs in the prior history plus the current one. |
+| `flaps` | int | Endpoint flaps in the window, rounded; 0 when there is no series. |
+
+The prior history is the 7 days before the current window
+(`openward_peer_endpoint_info[7d] offset <window>`), so the current episode does
+not count as its own history. The three `known_*` facts are false when
+`history_available` is false. A peer whose current endpoint does not parse has
+no facts.
+
+The decision log gets two fields, both omitted when empty or false:
+
+| Field | Type | Meaning |
+| :--- | :--- | :--- |
+| `identity_facts` | array | One `{zone, device_type, history_available, known_ip, known_network, known_port, ips_7d, flaps}` object per peer. `zone` and `device_type` come from a closed set, otherwise `unknown`. |
+| `identity_facts_failure` | bool | The lookup ran and failed or exceeded its 2 second budget. The alert is still posted, without facts. |
+
+The log fields never contain a peer name, IP, port, prefix or query error. The
+`facts` mail annotation names the peer, uses the same cleaning and 300 character
+cap as `offenders`, and is omitted when there are no facts. Fictitious example:
+
+```text
+desk-one: known network, known port, 9 IPs in 7 days, 0 flaps; desk-two: no history, 1 IPs in 7 days, 0 flaps
+```
+
+Limits:
+
+- A shared `/16` is a rough proxy for "same network", not an operator lookup.
+  Unrelated networks can share one, and one operator can use several.
+- WireGuard keeps one endpoint per peer, so two devices sharing a key show up
+  only as flaps.
+- An episode that lasts longer than the window enters its own history, so its
+  endpoint becomes known on later ticks.
+- The history query returns one row per endpoint for all peers. A response over
+  the 1 MiB cap counts as a failure.
+- The facts are not a verdict. A known network does not prove that a change is
+  legitimate, and a new one does not prove that a key was stolen.
 
 The baseline window count `N` is computed from the service window as
 `7d / WARDBELL_WINDOW` (2016 at 5m, 672 at 15m, 336 at 30m) and the baseline
