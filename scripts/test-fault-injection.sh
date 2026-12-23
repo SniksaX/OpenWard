@@ -26,6 +26,12 @@ export FAKE_IP_LOG="$temporary/ip.log"
 export FAKE_WG_LOG="$temporary/wg.log"
 export FAKE_WG_QUICK_LOG="$temporary/wg-quick.log"
 export FAKE_WG_CONF_LOG="$temporary/wg-setconf.conf"
+# One ordered log of the ip, wg, query_range and ping calls.
+export FAKE_EVENTS_LOG="$temporary/events.log"
+# The fake ip keeps one file per existing clone namespace or veth here.
+export FAKE_CLONE_STATE="$temporary/clone-state"
+mkdir -p "$FAKE_CLONE_STATE"
+: >"$FAKE_EVENTS_LOG"
 : >"$FAKE_SYSTEMCTL_LOG"
 : >"$FAKE_SUDO_LOG"
 : >"$FAKE_CURL_LOG"
@@ -44,6 +50,8 @@ reset_logs() {
   : >"$FAKE_IP_LOG"
   : >"$FAKE_WG_LOG"
   : >"$FAKE_WG_QUICK_LOG"
+  : >"$FAKE_EVENTS_LOG"
+  rm -f "$FAKE_CLONE_STATE"/*
   rm -f "$FAKE_WG_CONF_LOG"
 }
 
@@ -71,6 +79,16 @@ chmod +x "$temporary/bin/sudo"
 cat >"$temporary/bin/curl" <<'FAKE'
 #!/usr/bin/env bash
 printf 'curl %s\n' "$*" >>"${FAKE_CURL_LOG:?}"
+if [[ "$*" == *"/api/v1/query_range"* ]]; then
+  echo "collect" >>"${FAKE_EVENTS_LOG:?}"
+fi
+value="${FAKE_LAB_VERIFY_VALUE:-1}"
+if [[ "$*" == *"openward_peer_endpoint_flaps_total"* ]]; then
+  if [[ "${FAKE_LAB_FLAPS_FAIL:-0}" == "1" ]]; then
+    exit 22
+  fi
+  value="${FAKE_LAB_FLAPS_VALUE:-$value}"
+fi
 out=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -96,7 +114,7 @@ done
 if [[ "$url" == *"/api/v1/query_range"* ]]; then
   printf '%s\n' '{"status":"success","data":{"resultType":"matrix","result":[]}}' >"$out"
 else
-  printf '{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1700000000,"%s"]}]}}\n' "${FAKE_LAB_VERIFY_VALUE:-1}" >"$out"
+  printf '{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1700000000,"%s"]}]}}\n' "$value" >"$out"
 fi
 FAKE
 chmod +x "$temporary/bin/curl"
@@ -150,6 +168,23 @@ chmod +x "$temporary/bin/hostname"
 cat >"$temporary/bin/ip" <<'FAKE'
 #!/usr/bin/env bash
 printf 'ip %s\n' "$*" >>"${FAKE_IP_LOG:?}"
+printf 'ip %s\n' "$*" >>"${FAKE_EVENTS_LOG:?}"
+if [[ -n "${FAKE_IP_FAIL_ON:-}" && "$*" == *"$FAKE_IP_FAIL_ON"* ]]; then
+  exit 2
+fi
+case "$*" in
+  "netns add ow-lab-clone") : >"$FAKE_CLONE_STATE/namespace"; exit 0 ;;
+  "netns del ow-lab-clone") rm -f "$FAKE_CLONE_STATE/namespace"; exit 0 ;;
+  "netns exec ow-lab-clone true") [[ -e "$FAKE_CLONE_STATE/namespace" ]]; exit ;;
+  "link add ow-vclone type veth peer name ow-vclone-ns") : >"$FAKE_CLONE_STATE/veth"; exit 0 ;;
+  "link del ow-vclone") rm -f "$FAKE_CLONE_STATE/veth"; exit 0 ;;
+  "link show dev ow-vclone") [[ -e "$FAKE_CLONE_STATE/veth" ]]; exit ;;
+  "-4 route show table all")
+    printf 'default via 192.0.2.1 dev eth0\n10.200.200.0/24 dev wg0 proto kernel scope link\n'
+    printf '%s' "${FAKE_HOST_ROUTES:-}"
+    exit 0
+    ;;
+esac
 if [[ "${1:-}" == "route" && "${2:-}" == "get" ]]; then
   bad_marker="${FAKE_ROUTE_BAD_MARKER:-${FAKE_ROUTE_BAD_ON_NETNS_ADD:-}}"
   if [[ "${FAKE_ROUTE_BAD:-0}" == "1" ]] || [[ -n "$bad_marker" && -e "$bad_marker" ]]; then
@@ -162,6 +197,9 @@ fi
 if [[ "$*" == "-o addr show" ]]; then
   printf '1: lo    inet 127.0.0.1/8 scope host lo\n'
   printf '2: %s    inet 10.200.200.1/24 scope global %s\n' "${FAKE_LAB_IFACE:-wg0}" "${FAKE_LAB_IFACE:-wg0}"
+  if [[ -n "${FAKE_HOST_ADDRESS:-}" ]]; then
+    printf '3: eth1    inet %s scope global eth1\n' "$FAKE_HOST_ADDRESS"
+  fi
   exit 0
 fi
 if [[ "$*" == *"-n ow-lab-guest -o -4 addr show dev wg"* ]]; then
@@ -195,6 +233,11 @@ if [[ "${1:-}" == "netns" && "${2:-}" == "exec" ]]; then
   if [[ "${1:-}" == "wg" ]]; then
     exec "$@"
   fi
+  # Only the ping loops of lab_shared_key really run, against the fake ping.
+  if [[ "${1:-}" == "bash" && "${4:-}" == "lab-ping" ]]; then
+    echo "$$" >>"${FAKE_PING_PIDS:?}"
+    exec "$@"
+  fi
   exit 0
 fi
 if [[ "${FAKE_ROUTE_ADD_EXISTS:-0}" == "1" && "$*" == *"route add 10.200.200.0/24 dev wg"* ]]; then
@@ -215,6 +258,14 @@ chmod +x "$temporary/bin/ip"
 cat >"$temporary/bin/wg" <<'FAKE'
 #!/usr/bin/env bash
 printf 'wg %s\n' "$*" >>"${FAKE_WG_LOG:?}"
+if [[ "$*" == "show wg listen-port" ]]; then
+  echo 40001
+  exit 0
+fi
+if [[ "$*" == "show wg endpoints" ]]; then
+  printf 'FAKESERVERPUBLICKEY=\t10.77.1.1:51820\n'
+  exit 0
+fi
 if [[ "${1:-}" == "show" ]]; then
   echo 51820
   exit 0
@@ -230,6 +281,12 @@ fi
 exit 0
 FAKE
 chmod +x "$temporary/bin/wg"
+
+cat >"$temporary/bin/ping" <<'FAKE'
+#!/usr/bin/env bash
+echo "ping $*" >>"${FAKE_EVENTS_LOG:?}"
+FAKE
+chmod +x "$temporary/bin/ping"
 
 cat >"$temporary/bin/wg-quick" <<'FAKE'
 #!/usr/bin/env bash
@@ -906,7 +963,7 @@ pass "lab netns supports gamer, employee and server indexes"
 
 # Lab scenarios dry-run by default without writing windows or traces.
 mkdir -p "$temporary/home-lab-dry"
-for scenario_script in lab_stolen_key.sh lab_guest_scan.sh lab_gamer_lateral.sh lab_employee_lateral.sh lab_server_mirror.sh lab_peers_idle.sh; do
+for scenario_script in lab_admin_roam.sh lab_admin_travel.sh lab_shared_key.sh lab_guest_scan.sh lab_gamer_lateral.sh lab_employee_lateral.sh lab_server_mirror.sh lab_peers_idle.sh; do
   reset_logs
   if ! HOME="$temporary/home-lab-dry" "$root/scripts/fault-injection/lab/$scenario_script" --settle 0 \
     >"$temporary/lab-dry-${scenario_script}.out" 2>&1; then
@@ -914,6 +971,9 @@ for scenario_script in lab_stolen_key.sh lab_guest_scan.sh lab_gamer_lateral.sh 
     fail "lab dry run failed for $scenario_script"
   fi
   grep -q 'DRY RUN' "$temporary/lab-dry-${scenario_script}.out" || fail "lab dry run printed no plan for $scenario_script"
+  if [[ -s "$FAKE_IP_LOG" || -s "$FAKE_WG_LOG" || -s "$FAKE_SUDO_LOG" ]]; then
+    fail "lab dry run called ip, wg or sudo for $scenario_script"
+  fi
 done
 if [[ -e "$temporary/home-lab-dry/wardbell-runs" ]]; then
   fail "lab dry run wrote run files or windows"
@@ -931,7 +991,7 @@ if [[ -s "$FAKE_IP_LOG" ]]; then
   fail "lab_peers_idle dry run touched ip"
 fi
 
-# lab_stolen_key refuses when lab-admin has been up for less than 20 minutes.
+# lab_admin_roam refuses when lab-admin has been up for less than 20 minutes.
 lab_short_dir="$temporary/lab-short"
 mkdir -p "$lab_short_dir"
 printf '%s\n' "$(( $(date -u +%s) - 60 ))" >"$lab_short_dir/up-lab-admin"
@@ -939,78 +999,84 @@ chmod 600 "$lab_short_dir/up-lab-admin"
 mkdir -p "$temporary/home-lab-short"
 reset_logs
 if HOME="$temporary/home-lab-short" OPENWARD_LAB_CONFIG_DIR="$lab_short_dir" \
-  "$root/scripts/fault-injection/lab/lab_stolen_key.sh" --apply --duration 2 --settle 0 \
+  "$root/scripts/fault-injection/lab/lab_admin_roam.sh" --apply --duration 2 --settle 0 \
   >"$temporary/lab-short.out" 2>&1; then
-  fail "lab_stolen_key accepted a peer up for less than 20 minutes"
+  fail "lab_admin_roam accepted a peer up for less than 20 minutes"
 fi
 grep -q 'la premiere connexion est elle-meme une nouvelle IP' "$temporary/lab-short.out" || fail "short-up refusal message missing"
 if [[ -e "$temporary/home-lab-short/wardbell-runs" ]]; then
-  fail "refused lab_stolen_key wrote a window"
+  fail "refused lab_admin_roam wrote a window"
 fi
-pass "lab_stolen_key refuses when the first connection could be the new IP"
+pass "lab_admin_roam refuses when the first connection could be the new IP"
 
-# lab_stolen_key changes to an unused address, records it, logs the window and verifies the metric.
-lab_stolen_dir="$temporary/lab-stolen"
-mkdir -p "$lab_stolen_dir"
-printf '%s\n' "$(( $(date -u +%s) - 1800 ))" >"$lab_stolen_dir/up-lab-admin"
-chmod 600 "$lab_stolen_dir/up-lab-admin"
+# lab_admin_roam changes to an unused address, records it, logs the window and verifies the metric.
+lab_roam_dir="$temporary/lab-roam"
+mkdir -p "$lab_roam_dir"
+printf '%s\n' "$(( $(date -u +%s) - 1800 ))" >"$lab_roam_dir/up-lab-admin"
+chmod 600 "$lab_roam_dir/up-lab-admin"
 for octet in $(seq 2 253); do
   printf '10.77.1.%s\n' "$octet"
-done >"$lab_stolen_dir/used-lab-admin"
-chmod 600 "$lab_stolen_dir/used-lab-admin"
-mkdir -p "$temporary/home-lab-stolen"
+done >"$lab_roam_dir/used-lab-admin"
+chmod 600 "$lab_roam_dir/used-lab-admin"
+mkdir -p "$temporary/home-lab-roam"
 reset_logs
-if ! printf 'yes\n' | HOME="$temporary/home-lab-stolen" OPENWARD_LAB_CONFIG_DIR="$lab_stolen_dir" \
-  FAKE_ADMIN_VETH_IP=10.77.1.2 "$root/scripts/fault-injection/lab/lab_stolen_key.sh" \
-  --apply --duration 2 --settle 0 >"$temporary/lab-stolen.out" 2>&1; then
-  cat "$temporary/lab-stolen.out" >&2
-  fail "lab_stolen_key apply failed"
+if ! printf 'yes\n' | HOME="$temporary/home-lab-roam" OPENWARD_LAB_CONFIG_DIR="$lab_roam_dir" \
+  FAKE_ADMIN_VETH_IP=10.77.1.2 "$root/scripts/fault-injection/lab/lab_admin_roam.sh" \
+  --apply --duration 2 --settle 0 >"$temporary/lab-roam.out" 2>&1; then
+  cat "$temporary/lab-roam.out" >&2
+  fail "lab_admin_roam apply failed"
 fi
 grep -q 'ip -n ow-lab-admin addr del 10.77.1.2/24 dev ow-veth-1-ns' "$FAKE_IP_LOG" || fail "old lab-admin source address was not removed"
 grep -q 'ip -n ow-lab-admin addr add 10.77.1.254/24 dev ow-veth-1-ns' "$FAKE_IP_LOG" || fail "new unused lab-admin source address was not used"
-grep -qx '10.77.1.254' "$lab_stolen_dir/used-lab-admin" || fail "chosen address was not recorded in used-lab-admin"
-if [[ "$(stat -c '%a' "$lab_stolen_dir/used-lab-admin")" != "600" ]]; then
+grep -qx '10.77.1.254' "$lab_roam_dir/used-lab-admin" || fail "chosen address was not recorded in used-lab-admin"
+if [[ "$(stat -c '%a' "$lab_roam_dir/used-lab-admin")" != "600" ]]; then
   fail "used-lab-admin is not mode 600"
 fi
-if [[ -n "$(sort "$lab_stolen_dir/used-lab-admin" | uniq -d)" ]]; then
+if [[ -n "$(sort "$lab_roam_dir/used-lab-admin" | uniq -d)" ]]; then
   fail "used-lab-admin contains a reused address"
 fi
-windows_file="$temporary/home-lab-stolen/wardbell-runs/lab-windows.tsv"
+windows_file="$temporary/home-lab-roam/wardbell-runs/lab-windows.tsv"
 if [[ ! -f "$windows_file" ]]; then
   fail "lab-windows.tsv was not written"
 fi
 IFS=$'\t' read -r window_scenario window_label window_start window_end < <(tail -n 1 "$windows_file")
-if [[ "$window_scenario" != "lab_stolen_key" || "$window_label" != "real" ]]; then
+if [[ "$window_scenario" != "lab_admin_roam" || "$window_label" != "benign" ]]; then
   fail "lab window row is wrong: $window_scenario $window_label"
 fi
 if [[ ! "$window_start" =~ Z$ || ! "$window_end" =~ Z$ ]]; then
   fail "lab window timestamps are not ISO UTC"
 fi
 grep -q '/api/v1/query' "$FAKE_CURL_LOG" || fail "Prometheus instant verification query was not called"
-grep -q 'openward_peer_endpoint_new_ip_total' "$FAKE_CURL_LOG" || fail "stolen-key verification query is wrong"
-grep -q 'peer="lab-admin"' "$FAKE_CURL_LOG" || fail "stolen-key verification peer is wrong"
-stolen_files=("$temporary/home-lab-stolen"/wardbell-runs/*-lab_stolen_key.json)
-if [[ ! -e "${stolen_files[0]}" ]]; then
-  fail "lab_stolen_key wrote no trace via collect_only"
+grep -q 'openward_peer_endpoint_new_ip_total' "$FAKE_CURL_LOG" || fail "roam verification query is wrong"
+grep -q 'peer="lab-admin"' "$FAKE_CURL_LOG" || fail "roam verification peer is wrong"
+roam_files=("$temporary/home-lab-roam"/wardbell-runs/*-lab_admin_roam.json)
+if [[ ! -e "${roam_files[0]}" ]]; then
+  fail "lab_admin_roam wrote no trace via collect_only"
 fi
-if [[ "$(validate_run "${stolen_files[0]}" lab_stolen_key real 0)" != "valid" ]]; then
-  fail "lab_stolen_key run file is invalid"
+if [[ "$(validate_run "${roam_files[0]}" lab_admin_roam benign 0)" != "valid" ]]; then
+  fail "lab_admin_roam run file is invalid"
+fi
+if grep -oE 'addr add [0-9.]+' "$FAKE_IP_LOG" | grep -vq 'addr add 10\.77\.1\.'; then
+  fail "lab_admin_roam left 10.77.1.0/24"
+fi
+if grep -q '^wg set' "$FAKE_WG_LOG"; then
+  fail "lab_admin_roam changed the WireGuard port or endpoint"
 fi
 assert_no_host_lab_commands
-pass "lab_stolen_key uses a fresh address and verifies the endpoint metric"
+pass "lab_admin_roam uses a fresh address and verifies the endpoint metric"
 
 # Exhausted used-lab-admin file is refused without overwriting the window log.
 reset_logs
-if printf 'yes\n' | HOME="$temporary/home-lab-stolen" OPENWARD_LAB_CONFIG_DIR="$lab_stolen_dir" \
-  "$root/scripts/fault-injection/lab/lab_stolen_key.sh" --apply --duration 2 --settle 0 \
-  >"$temporary/lab-stolen-full.out" 2>&1; then
-  fail "lab_stolen_key accepted an exhausted used file"
+if printf 'yes\n' | HOME="$temporary/home-lab-roam" OPENWARD_LAB_CONFIG_DIR="$lab_roam_dir" \
+  "$root/scripts/fault-injection/lab/lab_admin_roam.sh" --apply --duration 2 --settle 0 \
+  >"$temporary/lab-roam-full.out" 2>&1; then
+  fail "lab_admin_roam accepted an exhausted used file"
 fi
-grep -q 'epuise' "$temporary/lab-stolen-full.out" || fail "exhausted address error missing"
+grep -q 'epuise' "$temporary/lab-roam-full.out" || fail "exhausted address error missing"
 if [[ "$(wc -l < "$windows_file" | tr -d ' ')" != "1" ]]; then
   fail "refused exhausted run added a window"
 fi
-pass "lab_stolen_key refuses an exhausted address pool"
+pass "lab_admin_roam refuses an exhausted address pool"
 
 # Verification failure is explicit and still leaves the window in lab-windows.tsv.
 lab_verify_dir="$temporary/lab-verify-fail"
@@ -1019,15 +1085,15 @@ printf '%s\n' "$(( $(date -u +%s) - 1800 ))" >"$lab_verify_dir/up-lab-admin"
 chmod 600 "$lab_verify_dir/up-lab-admin"
 reset_logs
 if printf 'yes\n' | HOME="$temporary/home-lab-verify-fail" OPENWARD_LAB_CONFIG_DIR="$lab_verify_dir" \
-  FAKE_LAB_VERIFY_VALUE=0 "$root/scripts/fault-injection/lab/lab_stolen_key.sh" \
+  FAKE_LAB_VERIFY_VALUE=0 "$root/scripts/fault-injection/lab/lab_admin_roam.sh" \
   --apply --duration 2 --settle 0 >"$temporary/lab-verify-fail.out" 2>&1; then
-  fail "lab_stolen_key accepted an unmoved signal"
+  fail "lab_admin_roam accepted an unmoved signal"
 fi
 grep -q 'expected signal did not move' "$temporary/lab-verify-fail.out" || fail "unmoved signal error missing"
 if [[ ! -f "$temporary/home-lab-verify-fail/wardbell-runs/lab-windows.tsv" ]]; then
   fail "verification failure did not log the window"
 fi
-if compgen -G "$temporary/home-lab-verify-fail/wardbell-runs/*-lab_stolen_key.json" >/dev/null; then
+if compgen -G "$temporary/home-lab-verify-fail/wardbell-runs/*-lab_admin_roam.json" >/dev/null; then
   fail "verification failure wrote a trace"
 fi
 pass "lab verification failures are explicit"
@@ -1155,5 +1221,387 @@ for scenario_script in lab_gamer_lateral.sh lab_employee_lateral.sh lab_server_m
   grep -q 'vps-ded0d41e' "$temporary/lab-host-$scenario_script.out" || fail "$scenario_script hostname refusal reason missing"
 done
 pass "lab scenarios refuse a foreign hostname"
+
+# --- Lot C: identity scenarios ---
+
+lab_private_key='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+
+# new_lab_c prepares one config directory with lab-admin up for 30 minutes and
+# one home and temporary directory, and clears the logs.
+new_lab_c() {
+  lotc_dir="$temporary/lotc-$1"
+  lotc_home="$temporary/home-lotc-$1"
+  lotc_tmp="$temporary/tmp-lotc-$1"
+  lotc_out="$temporary/lotc-$1.out"
+  mkdir -p "$lotc_home" "$lotc_tmp"
+  make_lab_config "$lotc_dir" lab-admin 10.200.200.2/24
+  printf '%s\n' "$(( $(date -u +%s) - 1800 ))" >"$lotc_dir/up-lab-admin"
+  chmod 600 "$lotc_dir/up-lab-admin"
+  export FAKE_PING_PIDS="$temporary/lotc-$1.pids"
+  : >"$FAKE_PING_PIDS"
+  reset_logs
+}
+
+run_lab_c() {
+  local script="$1"
+  shift
+  HOME="$lotc_home" TMPDIR="$lotc_tmp" OPENWARD_LAB_CONFIG_DIR="$lotc_dir" FAKE_SLEEP_REAL=1 \
+    "$root/scripts/fault-injection/lab/$script" --apply "$@" >"$lotc_out" 2>&1 <<<"yes"
+}
+
+# start_lab_c runs the scenario in the background and returns when the pattern
+# is in the events log or the output.
+start_lab_c() {
+  local pattern="$1"
+  shift
+  HOME="$lotc_home" TMPDIR="$lotc_tmp" OPENWARD_LAB_CONFIG_DIR="$lotc_dir" FAKE_SLEEP_REAL=1 \
+    "$root/scripts/fault-injection/lab/$1" --apply "${@:2}" >"$lotc_out" 2>&1 <<<"yes" &
+  lotc_pid=$!
+  for _ in $(seq 1 100); do
+    if grep -q -- "$pattern" "$FAKE_EVENTS_LOG" "$lotc_out" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.1
+  done
+  kill -TERM "$lotc_pid" 2>/dev/null || true
+  cat "$lotc_out" >&2
+  fail "$1 never reached: $pattern"
+}
+
+wait_lab_c() {
+  lotc_status=0
+  wait "$lotc_pid" || lotc_status=$?
+}
+
+assert_lab_c_common() {
+  assert_no_host_lab_commands
+  if grep -qF "$lab_private_key" "$lotc_out" "$FAKE_IP_LOG" "$FAKE_WG_LOG" "$FAKE_SUDO_LOG" "$FAKE_CURL_LOG" "$FAKE_EVENTS_LOG" ||
+    grep -rqF "$lab_private_key" "$lotc_home" "$lotc_tmp"; then
+    fail "private key was displayed, logged or written"
+  fi
+  if grep -qE 'private-key|dump|showconf' "$FAKE_WG_LOG" || [[ -s "$FAKE_WG_QUICK_LOG" ]]; then
+    fail "a lab scenario read a private key or used wg-quick"
+  fi
+  if grep -qE '^wg (set|setconf|syncconf|addconf) wg0' "$FAKE_WG_LOG" || grep -qE '^sudo wg set' "$FAKE_SUDO_LOG"; then
+    fail "a lab scenario changed the host WireGuard interface"
+  fi
+  if [[ -n "$(ls -A "$lotc_tmp")" ]]; then
+    fail "a lab scenario left temporary files"
+  fi
+}
+
+# replay_travel replays the ip and wg calls and prints the lab-admin state when
+# the collection starts ("collect") and at the end ("final").
+replay_travel() {
+  python3 - "$FAKE_EVENTS_LOG" <<'PY'
+import re
+import sys
+
+ns = ["10.77.1.2/24"]
+host = ["10.77.1.1/24"]
+port, endpoint = "40001", "10.77.1.1:51820"
+
+def show(name):
+    print(name, ",".join(ns), ",".join(host), port, endpoint)
+
+collected = False
+for line in open(sys.argv[1], encoding="utf-8"):
+    line = line.strip()
+    if line == "collect":
+        if not collected:
+            show("collect")
+        collected = True
+        continue
+    match = re.fullmatch(r"ip (-n ow-lab-admin )?addr (add|del) (\S+) dev (ow-veth-1(?:-ns)?)", line)
+    if match:
+        target = ns if match.group(1) else host
+        assert match.group(4) == ("ow-veth-1-ns" if match.group(1) else "ow-veth-1"), line
+        if match.group(2) == "add" and match.group(3) not in target:
+            target.append(match.group(3))
+        elif match.group(2) == "del" and match.group(3) in target:
+            target.remove(match.group(3))
+        continue
+    match = re.fullmatch(r"ip netns exec ow-lab-admin wg set wg listen-port (\d+) peer FAKESERVERPUBLICKEY= endpoint (\S+)", line)
+    if match:
+        port, endpoint = match.groups()
+        continue
+    assert " wg set " not in line, "unexpected wg set: " + line
+show("final")
+PY
+}
+travel_initial='10.77.1.2/24 10.77.1.1/24 40001 10.77.1.1:51820'
+
+assert_travel_restored() {
+  local state
+  state="$(replay_travel)" || fail "cannot replay the lab_admin_travel calls"
+  if [[ "$(tail -n 1 <<<"$state")" != "final $travel_initial" ]]; then
+    fail "lab_admin_travel did not restore lab-admin ($1): $state"
+  fi
+}
+
+assert_clone_removed() {
+  local pid
+  if [[ -n "$(ls -A "$FAKE_CLONE_STATE")" ]]; then
+    fail "the clone namespace or veth is still present ($1)"
+  fi
+  while IFS= read -r pid; do
+    if kill -0 "$pid" 2>/dev/null; then
+      fail "a ping loop is still running ($1)"
+    fi
+  done <"$FAKE_PING_PIDS"
+}
+
+# lab-admin itself may only be read, checked and pinged from.
+assert_admin_untouched() {
+  if grep 'ow-lab-admin\|ow-veth-1' "$FAKE_IP_LOG" |
+    grep -vE '^ip netns exec ow-lab-admin (true$|wg show wg listen-port$|bash -c .* lab-ping )' | grep -q .; then
+    fail "lab_shared_key changed lab-admin"
+  fi
+}
+
+# Wrong label, foreign hostname and a recent lab-admin are refused.
+for spec in lab_admin_roam:real lab_admin_travel:real lab_shared_key:benign; do
+  scenario="${spec%%:*}"
+  new_lab_c "refuse-$scenario"
+  if run_lab_c "$scenario.sh" --label "${spec#*:}" --duration 2 --settle 0; then
+    fail "$scenario accepted a wrong label"
+  fi
+  grep -q 'must use label' "$lotc_out" || fail "$scenario label refusal reason missing"
+  if FAKE_HOSTNAME=some-other-host run_lab_c "$scenario.sh" --duration 2 --settle 0; then
+    fail "$scenario accepted a foreign hostname"
+  fi
+  grep -q 'vps-ded0d41e' "$lotc_out" || fail "$scenario hostname refusal reason missing"
+  if [[ -s "$FAKE_IP_LOG" ]]; then
+    fail "$scenario touched ip before refusing"
+  fi
+  printf '%s\n' "$(( $(date -u +%s) - 1100 ))" >"$lotc_dir/up-lab-admin"
+  if run_lab_c "$scenario.sh" --duration 2 --settle 0; then
+    fail "$scenario accepted lab-admin up for less than 20 minutes"
+  fi
+  grep -q 'at least 20 minutes' "$lotc_out" || fail "$scenario short-up refusal reason missing"
+  printf '%s\n' "$(( $(date -u +%s) - 1800 ))" >"$lotc_dir/up-lab-admin"
+  if FAKE_ROUTE_BAD=1 run_lab_c "$scenario.sh" --duration 2 --settle 0; then
+    fail "$scenario accepted a wrong host route"
+  fi
+  grep -q 'host route to 10.200.200.2' "$lotc_out" || fail "$scenario host route refusal reason missing"
+  if grep -qE 'addr (add|del)|netns add|link add' "$FAKE_IP_LOG" || grep -q '^wg set' "$FAKE_WG_LOG"; then
+    fail "refused $scenario changed the lab"
+  fi
+  if [[ -e "$lotc_home/wardbell-runs" || -e "$lotc_dir/used-networks" ]]; then
+    fail "refused $scenario wrote a window or a network"
+  fi
+done
+pass "lot C scenarios refuse a wrong label, hostname, uptime or host route"
+
+# Travel: new /16, new port and endpoint, restored only after the collection.
+new_lab_c travel
+if ! run_lab_c lab_admin_travel.sh --duration 2 --settle 0; then
+  cat "$lotc_out" >&2
+  fail "lab_admin_travel apply failed"
+fi
+travel_state="$(replay_travel)" || fail "cannot replay the lab_admin_travel calls"
+read -r _ travel_ns travel_host travel_port travel_endpoint < <(head -n 1 <<<"$travel_state")
+if [[ "$travel_ns $travel_host $travel_endpoint" != "10.78.1.2/24 10.77.1.1/24,10.78.1.1/24 10.78.1.1:51820" ]]; then
+  fail "lab_admin_travel state at collection is wrong: $travel_state"
+fi
+if [[ "$travel_port" == "40001" || "$travel_port" == "51820" ]]; then
+  fail "lab_admin_travel did not choose a new port"
+fi
+assert_travel_restored success
+if [[ "$(cat "$lotc_dir/used-networks")" != "10.78.0.0/16" || "$(stat -c '%a' "$lotc_dir/used-networks")" != "600" ]]; then
+  fail "used-networks content or mode is wrong"
+fi
+grep -q 'increase(openward_peer_endpoint_new_ip_total{peer="lab-admin"}' "$FAKE_CURL_LOG" || fail "travel verification query is wrong"
+travel_files=("$lotc_home"/wardbell-runs/*-lab_admin_travel.json)
+if [[ "$(validate_run "${travel_files[0]}" lab_admin_travel benign 0)" != "valid" ]]; then
+  fail "lab_admin_travel run file is invalid"
+fi
+grep -q $'lab_admin_travel\tbenign\t' "$lotc_home/wardbell-runs/lab-windows.tsv" || fail "lab_admin_travel window row missing"
+if (( $(grep -c '^ip route get 10.200.200.2' "$FAKE_IP_LOG") < 3 )); then
+  fail "lab_admin_travel did not check the host route before, during and after"
+fi
+assert_lab_c_common
+pass "lab_admin_travel moves to a new /16 and restores after the collection"
+
+new_lab_c travel-verify
+if FAKE_LAB_VERIFY_VALUE=0 run_lab_c lab_admin_travel.sh --duration 2 --settle 0; then
+  fail "lab_admin_travel accepted an unmoved signal"
+fi
+assert_travel_restored "failed verification"
+assert_lab_c_common
+new_lab_c travel-half
+if FAKE_IP_FAIL_ON="addr add 10.78.1.2/24" run_lab_c lab_admin_travel.sh --duration 2 --settle 0; then
+  fail "lab_admin_travel accepted a failed address change"
+fi
+assert_travel_restored "half-applied move"
+assert_lab_c_common
+new_lab_c travel-term
+start_lab_c 'wg set wg listen-port' lab_admin_travel.sh --duration 8 --settle 0
+kill -TERM "$lotc_pid"
+wait_lab_c
+[[ "$lotc_status" == "143" ]] || fail "interrupted lab_admin_travel exited with $lotc_status, want 143"
+assert_travel_restored SIGTERM
+assert_lab_c_common
+pass "lab_admin_travel restores lab-admin on failure and on SIGTERM"
+
+# Interrupting the settle still collects, and the way back comes after it.
+new_lab_c travel-settle
+start_lab_c 'settle remaining' lab_admin_travel.sh --duration 2 --settle 300
+kill -TERM "$lotc_pid"
+wait_lab_c
+[[ "$lotc_status" == "0" ]] || fail "settle interrupt made lab_admin_travel exit with $lotc_status"
+compgen -G "$lotc_home/wardbell-runs/*-lab_admin_travel.json" >/dev/null || fail "settle interrupt lost the travel trace"
+replay_travel | grep -q '^collect 10.78.1.2/24 ' || fail "lab_admin_travel restored before the collection"
+assert_travel_restored "settle interrupt"
+pass "lab_admin_travel still collects when the settle is interrupted"
+
+# Shared key: a second namespace with the same config, then a full removal.
+new_lab_c shared
+if ! run_lab_c lab_shared_key.sh --duration 2 --settle 0; then
+  cat "$lotc_out" >&2
+  fail "lab_shared_key apply failed"
+fi
+for expected in \
+  'ip netns add ow-lab-clone' \
+  'ip addr add 10.78.1.1/24 dev ow-vclone' \
+  'ip -n ow-lab-clone addr add 10.78.1.2/24 dev ow-vclone-ns' \
+  'ip -n ow-lab-clone addr add 10.200.200.2/24 dev wg'; do
+  grep -qxF "$expected" "$FAKE_IP_LOG" || fail "lab_shared_key did not run: $expected"
+done
+if grep -oE 'ow-v[a-z0-9-]+' "$FAKE_IP_LOG" | awk 'length($0) > 15 { found = 1 } END { exit !found }'; then
+  fail "a lab interface name is longer than 15 characters"
+fi
+grep -q '^Endpoint = 10.78.1.1:51820$' "$FAKE_WG_CONF_LOG" || fail "the clone endpoint is wrong"
+grep -qF "PrivateKey = $lab_private_key" "$FAKE_WG_CONF_LOG" || fail "the clone does not use the lab-admin key"
+clone_port="$(sed -n 's/^wg set wg listen-port \([0-9]*\)$/\1/p' "$FAKE_WG_LOG")"
+if [[ ! "$clone_port" =~ ^[0-9]+$ || "$clone_port" == "40001" || "$clone_port" == "51820" ]]; then
+  fail "the clone has no port of its own: '$clone_port'"
+fi
+grep -q '^ip netns exec ow-lab-admin bash -c .* lab-ping ' "$FAKE_IP_LOG" || fail "lab-admin did not ping"
+grep -q '^ip netns exec ow-lab-clone bash -c .* lab-ping ' "$FAKE_IP_LOG" || fail "the clone did not ping"
+ping_count="$(grep -c '^ping -c 1 -W 1 10.200.200.1$' "$FAKE_EVENTS_LOG")"
+if (( ping_count < 4 || ping_count > 8 )); then
+  fail "expected about one ping per second per namespace, got $ping_count in 2s"
+fi
+for metric in new_ip flaps; do
+  grep -q "increase(openward_peer_endpoint_${metric}_total{peer=\"lab-admin\"}" "$FAKE_CURL_LOG" || fail "shared key verification misses $metric"
+done
+grep -qx 'measured flap increase=1' "$lotc_out" || fail "the measured flap increase was not printed"
+assert_clone_removed success
+if [[ "$(grep -nxF 'ip netns del ow-lab-clone' "$FAKE_EVENTS_LOG" | cut -d: -f1)" -gt "$(grep -nx collect "$FAKE_EVENTS_LOG" | head -n 1 | cut -d: -f1)" ]]; then
+  fail "the clone was removed after the collection"
+fi
+shared_files=("$lotc_home"/wardbell-runs/*-lab_shared_key.json)
+if [[ "$(validate_run "${shared_files[0]}" lab_shared_key real 0)" != "valid" ]]; then
+  fail "lab_shared_key run file is invalid"
+fi
+grep -q $'lab_shared_key\treal\t' "$lotc_home/wardbell-runs/lab-windows.tsv" || fail "lab_shared_key window row missing"
+if (( $(grep -c '^ip route get 10.200.200.2' "$FAKE_IP_LOG") < 3 )); then
+  fail "lab_shared_key did not check the host route before, during and after"
+fi
+assert_admin_untouched
+assert_lab_c_common
+pass "lab_shared_key runs a clone next to an unchanged lab-admin and removes it"
+
+# No measured flap, a failed flap query and an invalid value all keep the trace.
+for spec in \
+  "zero:FAKE_LAB_FLAPS_VALUE=0:WARN: measured flap increase=0, trace kept" \
+  "error:FAKE_LAB_FLAPS_FAIL=1:WARN: flap increase could not be measured, trace kept" \
+  "invalid:FAKE_LAB_FLAPS_VALUE=NaN:WARN: flap increase could not be measured, trace kept"; do
+  IFS=':' read -r case_name setting warning <<<"$spec"
+  new_lab_c "shared-flaps-$case_name"
+  export "${setting?}"
+  if ! run_lab_c lab_shared_key.sh --duration 1 --settle 0; then
+    cat "$lotc_out" >&2
+    fail "lab_shared_key failed on flap case $case_name"
+  fi
+  unset "${setting%%=*}"
+  grep -qxF "$warning" "$lotc_out" || fail "flap warning missing for case $case_name"
+  shared_files=("$lotc_home"/wardbell-runs/*-lab_shared_key.json)
+  if [[ "$(validate_run "${shared_files[0]}" lab_shared_key real 0)" != "valid" ]]; then
+    fail "lab_shared_key lost the trace on flap case $case_name"
+  fi
+  assert_clone_removed "flap case $case_name"
+  assert_admin_untouched
+  assert_lab_c_common
+done
+pass "lab_shared_key keeps the trace when no flap is measured"
+
+new_lab_c shared-verify
+if FAKE_LAB_VERIFY_VALUE=0 FAKE_LAB_FLAPS_VALUE=1 run_lab_c lab_shared_key.sh --duration 1 --settle 0; then
+  fail "lab_shared_key accepted a run without a new IP"
+fi
+grep -q 'expected signal did not move: openward_peer_endpoint_new_ip_total' "$lotc_out" || fail "missing new IP error is wrong"
+if compgen -G "$lotc_home/wardbell-runs/*-lab_shared_key.json" >/dev/null; then
+  fail "lab_shared_key kept a trace without a new IP"
+fi
+assert_clone_removed "failed verification"
+assert_lab_c_common
+new_lab_c shared-half
+if FAKE_IP_FAIL_ON="ow-lab-clone link add wg type wireguard" run_lab_c lab_shared_key.sh --duration 1 --settle 0; then
+  fail "lab_shared_key accepted a failed clone setup"
+fi
+assert_clone_removed "failed setup"
+assert_admin_untouched
+assert_lab_c_common
+new_lab_c shared-term
+start_lab_c '^ping ' lab_shared_key.sh --duration 60 --settle 0
+for _ in $(seq 1 50); do
+  (( $(wc -l <"$FAKE_PING_PIDS") >= 2 )) && break
+  sleep 0.1
+done
+(( $(wc -l <"$FAKE_PING_PIDS") == 2 )) || fail "lab_shared_key did not start both ping loops"
+kill -TERM "$lotc_pid"
+wait_lab_c
+[[ "$lotc_status" == "143" ]] || fail "interrupted lab_shared_key exited with $lotc_status, want 143"
+assert_clone_removed SIGTERM
+assert_admin_untouched
+assert_lab_c_common
+pass "lab_shared_key removes the clone and both ping loops on failure and on SIGTERM"
+
+new_lab_c shared-stale
+: >"$FAKE_CLONE_STATE/namespace"
+if run_lab_c lab_shared_key.sh --duration 1 --settle 0; then
+  fail "lab_shared_key accepted a clone from an earlier run"
+fi
+grep -q 'earlier run is still present' "$lotc_out" || fail "stale clone refusal reason missing"
+if grep -q 'netns add\|netns del' "$FAKE_IP_LOG"; then
+  fail "lab_shared_key touched a clone it did not create"
+fi
+pass "lab_shared_key refuses a leftover clone"
+
+# Allocator: no reuse, no overlap with the host, explicit exhaustion.
+lab_allocate() {
+  OPENWARD_LAB_CONFIG_DIR="$lotc_dir" bash -c \
+    'source "$1/scripts/fault-injection/common.sh"; source "$1/scripts/fault-injection/lab/common.sh"; lab_allocate_network' \
+    allocate "$root" 2>"$lotc_out"
+}
+new_lab_c allocator
+[[ "$(lab_allocate)" == "78" && "$(lab_allocate)" == "79" ]] || fail "the allocator reused a network"
+host_routes=$'10.80.4.0/24 dev eth1\nunreachable 10.81.0.0/16\n10.82.0.0/15 via 192.0.2.1 dev eth0\n'
+got="$(FAKE_HOST_ROUTES="$host_routes" FAKE_HOST_ADDRESS=10.84.9.5/32 lab_allocate)" || fail "the allocator failed next to host routes"
+[[ "$got" == "85" ]] || fail "the allocator chose 10.$got.0.0/16, which overlaps the host"
+if FAKE_HOST_ROUTES=$'10.0.0.0/8 dev eth1\n' lab_allocate; then
+  fail "the allocator ignored a covering host route"
+fi
+[[ "$(wc -l <"$lotc_dir/used-networks")" == "3" ]] || fail "a refused allocation was recorded"
+for octet in $(seq 78 127); do
+  printf '10.%s.0.0/16\n' "$octet"
+done >"$lotc_dir/used-networks"
+if lab_allocate; then
+  fail "the allocator accepted an exhausted pool"
+fi
+grep -q 'epuise' "$lotc_out" || fail "network exhaustion error missing"
+if run_lab_c lab_admin_travel.sh --duration 2 --settle 0; then
+  fail "lab_admin_travel accepted an exhausted pool"
+fi
+if grep -qE 'addr (add|del)' "$FAKE_IP_LOG"; then
+  fail "lab_admin_travel changed an address without a network"
+fi
+printf 'garbage\n' >"$lotc_dir/used-networks"
+if lab_allocate; then
+  fail "the allocator ignored an unreadable record"
+fi
+pass "the lab network allocator never reuses or overlaps a network"
 
 echo "fault injection tests passed"
